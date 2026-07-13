@@ -59,7 +59,10 @@ class StateStore:
         self._conn.execute(
             f"""
             INSERT INTO lots ({columns}) VALUES ({placeholders})
-            ON CONFLICT(content_hash) DO UPDATE SET last_scanned_at = datetime('now')
+            ON CONFLICT(content_hash) DO UPDATE SET
+                file_path = excluded.file_path,
+                package_name = excluded.package_name,
+                last_scanned_at = datetime('now')
             """,
             {c: getattr(finding, c) for c in _COLUMNS},
         )
