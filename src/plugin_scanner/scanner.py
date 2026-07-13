@@ -18,7 +18,7 @@ from .constants import (
 from .dbpf.container import read_index
 from .dbpf.entry_reader import read_exemplar
 
-_DBPF_EXTENSIONS = {".sc4desc", ".sc4lot", ".sc4model"}
+_DBPF_EXTENSIONS = {".sc4desc", ".sc4lot", ".sc4model", ".dat"}
 
 
 @dataclass
@@ -64,7 +64,7 @@ def scan_folder(folder: Path) -> list[LotRecord]:
         try:
             data = path.read_bytes()
             entries = read_index(data)
-        except (ValueError, IndexError):
+        except (ValueError, IndexError, OSError):
             continue
         for entry in entries:
             try:
