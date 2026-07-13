@@ -7,7 +7,7 @@ module is independently written rather than derived from that source).
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 TYPE_NAMES = {
     256: "Uint8",
@@ -33,7 +33,7 @@ class Property:
 
 
 def _format_int(v: int, type_name: str) -> str:
-    width = {"Uint8": 2, "Uint32": 8, "Sint32": 8, "Sint64": 16}.get(type_name, 8)
+    width = {"Uint8": 2, "Sint16": 4, "Uint32": 8, "Sint32": 8, "Sint64": 16}.get(type_name, 8)
     if v < 0:
         v &= (1 << (width * 4)) - 1
     return f"0x{v:0{width}x}"
@@ -60,13 +60,20 @@ def serialize_text(props: dict[int, Property]) -> bytes:
     return ("\r\n".join(lines) + "\r\n").encode("latin-1")
 
 
+_SIGNED_BITS = {"Sint16": 16, "Sint32": 32, "Sint64": 64}
+
+
 def _parse_value(raw: str, type_name: str):
     raw = raw.strip()
     if type_name == "Float32":
         return float(raw)
     if type_name == "Bool":
         return raw == "True"
-    return int(raw, 16) if raw.lower().startswith("0x") else int(raw)
+    v = int(raw, 16) if raw.lower().startswith("0x") else int(raw)
+    bits = _SIGNED_BITS.get(type_name)
+    if bits is not None and raw.lower().startswith("0x") and v >= (1 << (bits - 1)):
+        v -= 1 << bits
+    return v
 
 
 def parse_text(buf: bytes) -> dict[int, Property]:

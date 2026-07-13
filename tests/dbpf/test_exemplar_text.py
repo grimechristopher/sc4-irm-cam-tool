@@ -39,3 +39,24 @@ def test_single_property_construction_and_serialization():
     reparsed = parse_text(buf)
     assert reparsed[0x27812837].values == [5]
     assert reparsed[0x27812837].is_array is False
+
+
+def test_parse_text_negative_sint32_round_trips_correctly():
+    buf = (
+        b'EQZT1###\r\n'
+        b'ParentCohort=Key:{0x00000000,0x00000000,0x00000000}\r\n'
+        b'PropCount=0x00000001\r\n'
+        b'0x12345678:{"Test"}=Sint32:0:{0xffffffff}\r\n'
+    )
+    props = parse_text(buf)
+    assert props[0x12345678].values == [-1]
+
+
+def test_sint16_property_round_trips_with_correct_width():
+    props = {
+        0x1: Property(id=0x1, name="Test", type="Sint16", values=[-1], is_array=False),
+    }
+    buf = serialize_text(props)
+    assert b"Sint16:0:{0xffff}" in buf  # 4 hex digits, not 8
+    reparsed = parse_text(buf)
+    assert reparsed[0x1].values == [-1]
