@@ -102,3 +102,53 @@ def parse_text(buf: bytes) -> dict[int, Property]:
             values = [_parse_value(v, type_name) for v in raw_values.split(",")] if raw_values else []
         props[prop_id] = Property(id=prop_id, name=name, type=type_name, values=values, is_array=(count != 0))
     return props
+
+
+import struct as _struct
+
+
+def parse_binary(buf: bytes) -> dict[int, Property]:
+    if buf[:4] not in (b"EQZB", b"CQZB"):
+        raise ValueError("not a binary exemplar")
+
+    pos = 8
+    pos += 12  # ParentCohort: 3x Uint32 TGI, unused by this tool
+    (prop_count,) = _struct.unpack_from("<I", buf, pos)
+    pos += 4
+
+    props: dict[int, Property] = {}
+    for _ in range(prop_count):
+        prop_id, type_value, size_of_counter = _struct.unpack_from("<IHH", buf, pos)
+        pos += 8
+        type_name = TYPE_NAMES[type_value]
+
+        if type_value == 3072:  # String
+            pos += 1  # count byte, always 1 for strings
+            (strlen,) = _struct.unpack_from("<I", buf, pos)
+            pos += 4
+            raw = buf[pos : pos + strlen]
+            pos += strlen
+            props[prop_id] = Property(id=prop_id, name=None, type=type_name,
+                                       values=[raw.decode("latin-1", errors="replace")],
+                                       is_array=False)
+            continue
+
+        if size_of_counter:
+            pos += 1  # reserved/key-type byte
+            (count,) = _struct.unpack_from("<H", buf, pos)
+            pos += 2
+            pos += 2  # padding
+            is_array = True
+        else:
+            count = buf[pos]
+            pos += 1
+            is_array = False
+
+        nbr = count if count else 1
+        fmt = STRUCT_FMT[type_value]
+        size = _struct.calcsize("<" + fmt * nbr)
+        values = list(_struct.unpack_from("<" + fmt * nbr, buf, pos))
+        pos += size
+        props[prop_id] = Property(id=prop_id, name=None, type=type_name, values=values, is_array=is_array)
+
+    return props
