@@ -34,10 +34,22 @@ class LotRecord:
 
 
 def _tiles_from_occupant_size(width: float, depth: float) -> int:
+    """Approximate the lot's tile footprint from Occupant Size.
+
+    This is a heuristic, not the real lot footprint/shape data (which this
+    tool doesn't parse): it just rounds each dimension to the nearest 16m
+    tile and multiplies. It can misestimate irregular or non-square lots.
+    """
     return round(width / 16) * round(depth / 16)
 
 
 def scan_folder(folder: Path) -> list[LotRecord]:
+    # NOTE: these accumulators are last-write-wins across every matching
+    # file in the whole folder, not per-file or per-lot. This assumes one
+    # lot per package folder (see module docstring / design notes); when
+    # that assumption doesn't hold, multi_lot_bundle=True below signals that
+    # the accumulated values may be an incoherent mix of two different lots,
+    # so the report can warn instead of silently guessing.
     purpose_value = None
     capacity = None
     growth_stage = None
@@ -55,20 +67,23 @@ def scan_folder(folder: Path) -> list[LotRecord]:
         except (ValueError, IndexError):
             continue
         for entry in entries:
-            props = read_exemplar(data, entry)
-            if not props:
+            try:
+                props = read_exemplar(data, entry)
+                if not props:
+                    continue
+                if PROP_PURPOSE in props:
+                    building_seen += 1
+                    purpose_value = props[PROP_PURPOSE].values[0]
+                    capacity = props[PROP_CAPACITY_SATISFIED].values[1]
+                    w, h, d = props[PROP_OCCUPANT_SIZE].values
+                    occupant_size = (w, h, d)
+                if PROP_ZONE_TYPES in props:
+                    lot_config_seen += 1
+                    zone_types = set(props[PROP_ZONE_TYPES].values)
+                    if PROP_GROWTH_STAGE in props:
+                        growth_stage = props[PROP_GROWTH_STAGE].values[0]
+            except (ValueError, KeyError, IndexError):
                 continue
-            if PROP_PURPOSE in props:
-                building_seen += 1
-                purpose_value = props[PROP_PURPOSE].values[0]
-                capacity = props[PROP_CAPACITY_SATISFIED].values[-1]
-                w, h, d = props[PROP_OCCUPANT_SIZE].values
-                occupant_size = (w, h, d)
-            if PROP_ZONE_TYPES in props:
-                lot_config_seen += 1
-                zone_types = set(props[PROP_ZONE_TYPES].values)
-                if PROP_GROWTH_STAGE in props:
-                    growth_stage = props[PROP_GROWTH_STAGE].values[0]
 
     if purpose_value is None and zone_types is None:
         return []
