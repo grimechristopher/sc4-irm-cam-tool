@@ -1,0 +1,89 @@
+"""Walk a Plugins folder (or one package sub-folder) and extract lot
+records combining Building-exemplar and LotConfigurations-exemplar
+properties found within it.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from .constants import (
+    PROP_CAPACITY_SATISFIED,
+    PROP_GROWTH_STAGE,
+    PROP_OCCUPANT_SIZE,
+    PROP_PURPOSE,
+    PROP_ZONE_TYPES,
+    PURPOSE_VALUE_TO_NAME,
+)
+from .dbpf.container import read_index
+from .dbpf.entry_reader import read_exemplar
+
+_DBPF_EXTENSIONS = {".sc4desc", ".sc4lot", ".sc4model"}
+
+
+@dataclass
+class LotRecord:
+    folder: Path
+    purpose: str | None
+    capacity: int | None
+    growth_stage: int | None
+    zone_types: set[int] | None
+    occupant_size: tuple[float, float, float] | None
+    tiles: int | None
+    multi_lot_bundle: bool
+
+
+def _tiles_from_occupant_size(width: float, depth: float) -> int:
+    return round(width / 16) * round(depth / 16)
+
+
+def scan_folder(folder: Path) -> list[LotRecord]:
+    purpose_value = None
+    capacity = None
+    growth_stage = None
+    zone_types = None
+    occupant_size = None
+    lot_config_seen = 0
+    building_seen = 0
+
+    for path in sorted(folder.rglob("*")):
+        if not path.is_file() or path.suffix.lower() not in _DBPF_EXTENSIONS:
+            continue
+        try:
+            data = path.read_bytes()
+            entries = read_index(data)
+        except (ValueError, IndexError):
+            continue
+        for entry in entries:
+            props = read_exemplar(data, entry)
+            if not props:
+                continue
+            if PROP_PURPOSE in props:
+                building_seen += 1
+                purpose_value = props[PROP_PURPOSE].values[0]
+                capacity = props[PROP_CAPACITY_SATISFIED].values[-1]
+                w, h, d = props[PROP_OCCUPANT_SIZE].values
+                occupant_size = (w, h, d)
+            if PROP_ZONE_TYPES in props:
+                lot_config_seen += 1
+                zone_types = set(props[PROP_ZONE_TYPES].values)
+                if PROP_GROWTH_STAGE in props:
+                    growth_stage = props[PROP_GROWTH_STAGE].values[0]
+
+    if purpose_value is None and zone_types is None:
+        return []
+
+    tiles = _tiles_from_occupant_size(occupant_size[0], occupant_size[2]) if occupant_size else None
+
+    return [
+        LotRecord(
+            folder=folder,
+            purpose=PURPOSE_VALUE_TO_NAME.get(purpose_value),
+            capacity=capacity,
+            growth_stage=growth_stage,
+            zone_types=zone_types,
+            occupant_size=occupant_size,
+            tiles=tiles,
+            multi_lot_bundle=(building_seen > 1 or lot_config_seen > 1),
+        )
+    ]
