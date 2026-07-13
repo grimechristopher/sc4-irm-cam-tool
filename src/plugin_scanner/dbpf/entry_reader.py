@@ -17,19 +17,24 @@ _MAGICS = (b"EQZT", b"CQZT", b"EQZB", b"CQZB")
 
 
 def read_exemplar(data: bytes, entry: IndexEntry) -> dict[int, Property] | None:
+    """Read one DBPF index entry as a parsed exemplar.
+
+    Returns None if the entry isn't an exemplar/cohort, or if the payload
+    can't be decompressed or doesn't decode to a recognized exemplar magic.
+    Raises ValueError if the content matches a recognized magic but is
+    otherwise malformed (propagated from parse_text/parse_binary) --
+    callers scanning many files should catch this per entry.
+    """
     if entry.type not in (EXEMPLAR_TYPE, COHORT_TYPE):
         return None
 
     raw = read_entry_bytes(data, entry)
     buf = raw
     if raw[:4] not in _MAGICS:
-        if len(raw) > 8 and raw[4] == 0x10 and raw[5] == 0xFB:
-            decoded = decode(raw[4:])
-            if decoded is None or decoded[:4] not in _MAGICS:
-                return None
-            buf = decoded
-        else:
+        decoded = decode(raw[4:])
+        if decoded is None or decoded[:4] not in _MAGICS:
             return None
+        buf = decoded
 
     if buf[:4] in (b"EQZT", b"CQZT"):
         return parse_text(buf)
