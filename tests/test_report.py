@@ -21,3 +21,32 @@ def test_render_report_groups_by_package_and_shows_status():
 
 def test_render_report_empty_findings():
     assert "No pending findings" in render_report([])
+
+
+def test_render_report_warns_on_multi_lot_bundle():
+    findings = [
+        LotFinding(
+            content_hash="abc123", file_path="/x", package_name="mattb325:foo",
+            lot_name="Foo", purpose_type="I-D", tiles=4, current_stage=1,
+            current_capacity=20, current_zone_types="9", irm_status="violation",
+            cam_status="not_applicable", proposed_fix='{"zone_types": [8]}',
+            decision="pending", multi_lot_bundle=1,
+        ),
+    ]
+    text = render_report(findings)
+    assert "WARNING" in text
+    assert "multiple lots" in text
+
+
+def test_render_report_no_warning_when_not_multi_lot_bundle():
+    findings = [
+        LotFinding(
+            content_hash="abc123", file_path="/x", package_name="mattb325:foo",
+            lot_name="Foo", purpose_type="I-D", tiles=4, current_stage=1,
+            current_capacity=20, current_zone_types="9", irm_status="violation",
+            cam_status="not_applicable", proposed_fix='{"zone_types": [8]}',
+            decision="pending", multi_lot_bundle=0,
+        ),
+    ]
+    text = render_report(findings)
+    assert "WARNING" not in text

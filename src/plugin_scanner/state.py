@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS lots (
     irm_status TEXT,
     cam_status TEXT,
     proposed_fix TEXT,
+    multi_lot_bundle INTEGER NOT NULL DEFAULT 0,
     decision TEXT NOT NULL DEFAULT 'pending',
     first_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
     last_scanned_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -42,6 +43,7 @@ class LotFinding:
     cam_status: str | None
     proposed_fix: str | None
     decision: str = "pending"
+    multi_lot_bundle: int = 0
 
 
 _COLUMNS = [f.name for f in fields(LotFinding)]

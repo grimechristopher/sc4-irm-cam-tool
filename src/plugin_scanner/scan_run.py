@@ -72,6 +72,7 @@ def run_scan(plugins_root: Path, store: StateStore, package_index: PackageIndex 
                         current_capacity=record.capacity,
                         current_zone_types=zone_types_str,
                         irm_status=None, cam_status=None, proposed_fix=None,
+                        multi_lot_bundle=int(record.multi_lot_bundle),
                     )
                 )
                 continue
@@ -92,5 +93,6 @@ def run_scan(plugins_root: Path, store: StateStore, package_index: PackageIndex 
                     irm_status=irm_status,
                     cam_status=cam_status,
                     proposed_fix=json.dumps(proposed_fix) if proposed_fix else None,
+                    multi_lot_bundle=int(record.multi_lot_bundle),
                 )
             )

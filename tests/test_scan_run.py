@@ -30,6 +30,37 @@ def test_run_scan_populates_pending_findings(tmp_path):
     assert finding.cam_status == "candidate"  # only stage 3 available so far
 
 
+def test_run_scan_threads_multi_lot_bundle_true_into_finding(tmp_path):
+    # Two LotConfigurations exemplars in the same package folder trip
+    # scanner.py's multi_lot_bundle safety signal -- run_scan must propagate
+    # that flag into the persisted LotFinding, not silently drop it.
+    plugins = tmp_path / "Plugins" / "400-industrial"
+    folder = plugins / "some-bundle.sc4pac"
+    folder.mkdir(parents=True)
+    (folder / "building.SC4Desc").write_bytes((FIXTURES / "astra_zeneca_building.sc4desc").read_bytes())
+    (folder / "lot1.SC4Lot").write_bytes((FIXTURES / "astra_zeneca_lot.sc4lot").read_bytes())
+    (folder / "lot2.SC4Lot").write_bytes((FIXTURES / "astra_zeneca_lot.sc4lot").read_bytes())
+    plugins_root = plugins.parent
+    store = StateStore(tmp_path / "state.sqlite")
+
+    run_scan(plugins_root, store, package_index=None)
+
+    pending = store.pending()
+    assert len(pending) == 1
+    assert pending[0].multi_lot_bundle == 1
+
+
+def test_run_scan_threads_multi_lot_bundle_false_into_finding(tmp_path):
+    plugins_root = _make_plugins_folder(tmp_path)
+    store = StateStore(tmp_path / "state.sqlite")
+
+    run_scan(plugins_root, store, package_index=None)
+
+    pending = store.pending()
+    assert len(pending) == 1
+    assert pending[0].multi_lot_bundle == 0  # single-lot fixture folder
+
+
 def test_run_scan_is_idempotent_on_unchanged_files(tmp_path):
     plugins_root = _make_plugins_folder(tmp_path)
     store = StateStore(tmp_path / "state.sqlite")

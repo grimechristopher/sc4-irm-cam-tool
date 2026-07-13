@@ -87,6 +87,35 @@ def test_upsert_same_hash_does_not_overwrite_reasoning_fields(tmp_path):
     assert pending[0].proposed_fix is None
 
 
+def test_multi_lot_bundle_round_trips_through_db(tmp_path):
+    store = StateStore(tmp_path / "state.sqlite")
+    finding = LotFinding(
+        content_hash="abc123", file_path="/x", package_name=None, lot_name=None,
+        purpose_type="I-HT", tiles=16, current_stage=3, current_capacity=292,
+        current_zone_types="9", irm_status="ok", cam_status="candidate",
+        proposed_fix=None, multi_lot_bundle=1,
+    )
+    store.upsert(finding)
+
+    pending = store.pending()
+    assert len(pending) == 1
+    assert pending[0].multi_lot_bundle == 1
+
+
+def test_multi_lot_bundle_defaults_to_zero(tmp_path):
+    store = StateStore(tmp_path / "state.sqlite")
+    finding = LotFinding(
+        content_hash="def456", file_path="/y", package_name=None, lot_name=None,
+        purpose_type="I-D", tiles=1, current_stage=1, current_capacity=5,
+        current_zone_types="8", irm_status="ok", cam_status="not_applicable",
+        proposed_fix=None,
+    )
+    store.upsert(finding)
+
+    pending = store.pending()
+    assert pending[0].multi_lot_bundle == 0
+
+
 def test_decide_updates_decision(tmp_path):
     store = StateStore(tmp_path / "state.sqlite")
     finding = LotFinding(
