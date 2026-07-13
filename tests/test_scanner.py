@@ -2,8 +2,10 @@ from pathlib import Path
 
 import pytest
 
+from plugin_scanner.constants import PROP_CAPACITY_SATISFIED, PROP_PURPOSE
 from plugin_scanner.dbpf.container import EXEMPLAR_TYPE, read_index, write_dbpf
 from plugin_scanner.dbpf.entry_reader import read_exemplar
+from plugin_scanner.dbpf.exemplar import Property, serialize_text
 from plugin_scanner.scanner import scan_folder
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -72,3 +74,45 @@ def test_scan_folder_skips_one_corrupt_exemplar_and_keeps_valid_record(tmp_path)
     assert r.capacity == 292
     assert r.growth_stage == 3
     assert r.zone_types == {9}
+
+
+def _malformed_building_missing_occupant_size_dbpf() -> bytes:
+    # A Building exemplar that has Purpose and Capacity Satisfied (so
+    # scan_folder recognizes it as a building and starts extracting building
+    # fields) but is missing Occupant Size entirely -- the
+    # `w, h, d = props[PROP_OCCUPANT_SIZE].values` line in scan_folder must
+    # raise KeyError partway through the per-entry extraction.
+    props = {
+        PROP_PURPOSE: Property(id=PROP_PURPOSE, name="Purpose", type="Uint8", values=[8], is_array=False),
+        PROP_CAPACITY_SATISFIED: Property(
+            id=PROP_CAPACITY_SATISFIED, name="Capacity Satisfied", type="Uint32",
+            values=[0x00004400, 291], is_array=True,
+        ),
+    }
+    payload = serialize_text(props)
+    return write_dbpf([(EXEMPLAR_TYPE, 0, 0, payload)])
+
+
+def test_scan_folder_ignores_malformed_building_missing_occupant_size(tmp_path):
+    # Reviewer-reported bug: a corrupt entry that has Purpose/Capacity
+    # Satisfied but fails partway through (here, on Occupant Size) must not
+    # partially commit those earlier fields to the shared accumulators.
+    # Before the fix this produced capacity=291 (leaked from the corrupt
+    # entry) and multi_lot_bundle=True (building_seen incremented twice)
+    # instead of the real fixture's capacity=292 and multi_lot_bundle=False.
+    folder = tmp_path / "mattb325.astra-zeneca-laboratory.standard.1.0.0.sc4pac"
+    folder.mkdir()
+    (folder / "building.SC4Desc").write_bytes((FIXTURES / "astra_zeneca_building.sc4desc").read_bytes())
+    (folder / "lot.SC4Lot").write_bytes((FIXTURES / "astra_zeneca_lot.sc4lot").read_bytes())
+    (folder / "corrupt_building.SC4Desc").write_bytes(_malformed_building_missing_occupant_size_dbpf())
+
+    records = scan_folder(folder)
+
+    assert len(records) == 1
+    r = records[0]
+    assert r.purpose == "I-HT"
+    assert r.capacity == 292
+    assert r.growth_stage == 3
+    assert r.zone_types == {9}
+    assert r.occupant_size == (61.2313, 18.7903, 63.129)
+    assert r.multi_lot_bundle is False

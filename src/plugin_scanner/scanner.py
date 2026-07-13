@@ -71,17 +71,36 @@ def scan_folder(folder: Path) -> list[LotRecord]:
                 props = read_exemplar(data, entry)
                 if not props:
                     continue
-                if PROP_PURPOSE in props:
-                    building_seen += 1
-                    purpose_value = props[PROP_PURPOSE].values[0]
-                    capacity = props[PROP_CAPACITY_SATISFIED].values[1]
+
+                entry_is_building = PROP_PURPOSE in props
+                entry_is_lot_config = PROP_ZONE_TYPES in props
+
+                if entry_is_building:
+                    new_purpose_value = props[PROP_PURPOSE].values[0]
+                    new_capacity = props[PROP_CAPACITY_SATISFIED].values[1]
                     w, h, d = props[PROP_OCCUPANT_SIZE].values
-                    occupant_size = (w, h, d)
-                if PROP_ZONE_TYPES in props:
+                    new_occupant_size = (w, h, d)
+
+                if entry_is_lot_config:
+                    new_zone_types = set(props[PROP_ZONE_TYPES].values)
+                    new_growth_stage = (
+                        props[PROP_GROWTH_STAGE].values[0] if PROP_GROWTH_STAGE in props else None
+                    )
+
+                # Only commit to the shared accumulators after all extraction
+                # for this entry succeeded -- a failure above must never
+                # partially mutate state that a later, valid entry (or the
+                # final LotRecord) relies on.
+                if entry_is_building:
+                    building_seen += 1
+                    purpose_value = new_purpose_value
+                    capacity = new_capacity
+                    occupant_size = new_occupant_size
+                if entry_is_lot_config:
                     lot_config_seen += 1
-                    zone_types = set(props[PROP_ZONE_TYPES].values)
-                    if PROP_GROWTH_STAGE in props:
-                        growth_stage = props[PROP_GROWTH_STAGE].values[0]
+                    zone_types = new_zone_types
+                    if new_growth_stage is not None:
+                        growth_stage = new_growth_stage
             except (ValueError, KeyError, IndexError):
                 continue
 
