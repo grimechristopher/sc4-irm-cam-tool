@@ -25,6 +25,9 @@ PYTHONPATH=src python3 -m plugin_scanner.cli decide --db state.sqlite <content_h
 PYTHONPATH=src python3 -m plugin_scanner.cli apply --db state.sqlite --out "/path/to/Plugins/901-auto-cam-irm/irm-cam-compat.dat"
 ```
 
+Note: `apply` does not create the output folder (e.g. `901-auto-cam-irm`) — it must
+already exist. Run `mkdir -p` on the target folder first if it doesn't exist yet.
+
 `--lock` is optional on `scan`; without it, findings are still recorded but
 won't be labeled with sc4pac package names. If the lock file can't be
 loaded, `scan` prints a warning and proceeds without package-name
@@ -77,3 +80,16 @@ Run `pytest` from the repo root. No extra configuration is needed —
   the underlying mod file changed between `scan` and `apply`. `apply`
   currently only prints `Wrote {out}` and does not report how many
   findings were actually included in the patch versus skipped.
+- `scan` only looks inside folders whose name ends in `.sc4pac` (i.e.,
+  packages installed via the sc4pac package manager). Manually-installed
+  mods not organized this way are not currently scanned.
+- `content_hash` is computed from parsed lot properties (purpose, capacity,
+  growth_stage, zone_types, occupant_size), not from the lot's raw exemplar
+  bytes — two different lots with identical stats and dimensions in
+  different packages would be treated as the same content_hash and merge
+  into one DB row. This is a known, accepted trade-off (see the comment in
+  `scan_run.py` near `_content_hash` for the full rationale), not a bug.
+- `patch.py`'s `_find_lotconfig_exemplar` only searches for
+  `.sc4lot`-suffixed files when locating the LotConfigurations exemplar to
+  patch — narrower than the scanner's four recognized extensions
+  (`.sc4desc`, `.sc4lot`, `.sc4model`, `.dat`).
