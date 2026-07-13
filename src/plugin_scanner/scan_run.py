@@ -14,6 +14,10 @@ from .state import LotFinding, StateStore
 _VANILLA_MAX_INDUSTRIAL_STAGE = 3
 
 
+# NOTE: hashes derived content properties, not the raw exemplar TGI + bytes.
+# This is a known trade-off: two genuinely different lots with identical
+# stats in different folders would collide. A full fix would need
+# scanner.py's LotRecord to carry TGI/raw exemplar bytes; deferred for now.
 def _content_hash(record: LotRecord) -> str:
     payload = json.dumps(
         {
@@ -25,7 +29,7 @@ def _content_hash(record: LotRecord) -> str:
         },
         sort_keys=True,
     ).encode()
-    return hashlib.sha256(str(record.folder).encode() + payload).hexdigest()
+    return hashlib.sha256(payload).hexdigest()
 
 
 def _evaluate(record: LotRecord) -> tuple[str, str, dict | None]:
@@ -56,21 +60,23 @@ def run_scan(plugins_root: Path, store: StateStore, package_index: PackageIndex 
             continue
         for record in scan_folder(folder):
             content_hash = _content_hash(record)
+            package_name = package_index.package_for_path(str(record.folder)) if package_index else None
+            zone_types_str = ",".join(map(str, sorted(record.zone_types))) if record.zone_types else None
+
             if store.has_seen(content_hash):
-                store.upsert(  # touches last_scanned_at only, per StateStore.upsert's ON CONFLICT
+                store.upsert(  # touches last_scanned_at/file_path/package_name only, per StateStore.upsert's ON CONFLICT
                     LotFinding(
                         content_hash=content_hash, file_path=str(record.folder),
-                        package_name=None, lot_name=None, purpose_type=record.purpose,
+                        package_name=package_name, lot_name=None, purpose_type=record.purpose,
                         tiles=record.tiles, current_stage=record.growth_stage,
                         current_capacity=record.capacity,
-                        current_zone_types=",".join(map(str, sorted(record.zone_types))) if record.zone_types else None,
+                        current_zone_types=zone_types_str,
                         irm_status=None, cam_status=None, proposed_fix=None,
                     )
                 )
                 continue
 
             irm_status, cam_status, proposed_fix = _evaluate(record)
-            package_name = package_index.package_for_path(str(record.folder)) if package_index else None
 
             store.upsert(
                 LotFinding(
@@ -82,7 +88,7 @@ def run_scan(plugins_root: Path, store: StateStore, package_index: PackageIndex 
                     tiles=record.tiles,
                     current_stage=record.growth_stage,
                     current_capacity=record.capacity,
-                    current_zone_types=",".join(map(str, sorted(record.zone_types))) if record.zone_types else None,
+                    current_zone_types=zone_types_str,
                     irm_status=irm_status,
                     cam_status=cam_status,
                     proposed_fix=json.dumps(proposed_fix) if proposed_fix else None,

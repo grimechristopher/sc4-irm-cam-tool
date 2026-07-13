@@ -42,3 +42,41 @@ def test_run_scan_is_idempotent_on_unchanged_files(tmp_path):
 
     assert len(first_pending) == len(second_pending) == 1
     assert first_pending[0].content_hash == second_pending[0].content_hash
+
+
+def test_run_scan_keeps_package_name_fresh_across_rescans(tmp_path):
+    from plugin_scanner.sc4pac_meta import PackageIndex
+
+    plugins_root = _make_plugins_folder(tmp_path)
+    store = StateStore(tmp_path / "state.sqlite")
+
+    package_index = PackageIndex({
+        "400-industrial/mattb325.astra-zeneca-laboratory.standard.1.0.0.sc4pac": "mattb325:astra-zeneca-laboratory",
+    })
+
+    run_scan(plugins_root, store, package_index)
+    first_pending = store.pending()
+    assert first_pending[0].package_name == "mattb325:astra-zeneca-laboratory"
+
+    run_scan(plugins_root, store, package_index)
+    second_pending = store.pending()
+    assert second_pending[0].package_name == "mattb325:astra-zeneca-laboratory"  # must not go None
+
+
+def test_content_hash_stable_across_folder_move(tmp_path):
+    from plugin_scanner.scan_run import _content_hash
+    from plugin_scanner.scanner import scan_folder
+
+    folder_a = tmp_path / "path-a" / "mattb325.astra-zeneca-laboratory.standard.1.0.0.sc4pac"
+    folder_a.mkdir(parents=True)
+    (folder_a / "building.SC4Desc").write_bytes((FIXTURES / "astra_zeneca_building.sc4desc").read_bytes())
+    (folder_a / "lot.SC4Lot").write_bytes((FIXTURES / "astra_zeneca_lot.sc4lot").read_bytes())
+
+    folder_b = tmp_path / "path-b-different-name" / "mattb325.astra-zeneca-laboratory.standard.2.0.0.sc4pac"
+    folder_b.mkdir(parents=True)
+    (folder_b / "building.SC4Desc").write_bytes((FIXTURES / "astra_zeneca_building.sc4desc").read_bytes())
+    (folder_b / "lot.SC4Lot").write_bytes((FIXTURES / "astra_zeneca_lot.sc4lot").read_bytes())
+
+    hash_a = _content_hash(scan_folder(folder_a)[0])
+    hash_b = _content_hash(scan_folder(folder_b)[0])
+    assert hash_a == hash_b
