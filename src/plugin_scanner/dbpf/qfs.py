@@ -34,30 +34,43 @@ def decode(data: bytes) -> bytes | None:
         pos += 1
 
         if c0 >= 0xFC:
+            # 0xFC-0xFF: trailing literal-only token, no copy. Low 2 bits
+            # give the final 0-3 literal bytes; stream ends after this.
             num_literal = c0 & 0x03
             out.extend(data[pos : pos + num_literal])
             pos += num_literal
             break
 
         if c0 <= 0x7F:
+            # 0x00-0x7F: 1-byte offset form, length 3-10, offset 1-1024.
+            if pos + 1 > n:
+                return None
             c1 = data[pos]
             pos += 1
             num_literal = c0 & 0x03
             copy_len = ((c0 & 0x1C) >> 2) + 3
             copy_offset = ((c0 & 0x60) << 3) + c1 + 1
         elif c0 <= 0xBF:
+            # 0x80-0xBF: 2-byte offset form, length 4-67, offset 1-16384.
+            if pos + 2 > n:
+                return None
             c1, c2 = data[pos], data[pos + 1]
             pos += 2
             num_literal = (c1 >> 6) & 0x03
             copy_len = (c0 & 0x3F) + 4
             copy_offset = ((c1 & 0x3F) << 8) + c2 + 1
         elif c0 <= 0xDF:
+            # 0xC0-0xDF: 3-byte offset form, length 5-1028, offset 1-131072.
+            if pos + 3 > n:
+                return None
             c1, c2, c3 = data[pos], data[pos + 1], data[pos + 2]
             pos += 3
             num_literal = c0 & 0x03
             copy_len = ((c0 & 0x0C) << 6) + c3 + 5
             copy_offset = ((c0 & 0x10) << 12) + (c1 << 8) + c2 + 1
         else:
+            # 0xE0-0xFB: literal-only run, no copy. Length is a multiple
+            # of 4 (4-128 bytes), encoded in the low 5 bits.
             num_literal = (c0 & 0x1F) * 4 + 4
             out.extend(data[pos : pos + num_literal])
             pos += num_literal

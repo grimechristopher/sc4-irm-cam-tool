@@ -1,4 +1,3 @@
-import struct
 from pathlib import Path
 
 from plugin_scanner.dbpf.qfs import decode
@@ -8,6 +7,22 @@ FIXTURE = Path(__file__).parent.parent / "fixtures" / "astra_zeneca_lot.sc4lot"
 
 def test_decode_rejects_bad_magic():
     assert decode(b"\x00\x00\x00\x00\x00") is None
+
+
+def test_decode_truncated_short_copy_token_returns_none():
+    assert decode(bytes([0x10, 0xFB, 0, 0, 0, 0x00])) is None
+
+
+def test_decode_truncated_medium_copy_token_returns_none():
+    assert decode(bytes([0x10, 0xFB, 0, 0, 0, 0x80])) is None
+
+
+def test_decode_truncated_long_copy_token_returns_none():
+    assert decode(bytes([0x10, 0xFB, 0, 0, 0, 0xC0])) is None
+
+
+def test_decode_empty_input_returns_none():
+    assert decode(b"") is None
 
 
 def test_decode_real_compressed_lotconfig_exemplar():
