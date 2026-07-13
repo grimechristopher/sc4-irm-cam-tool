@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from plugin_scanner.cli import main
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -41,3 +43,76 @@ def test_decide_and_apply_writes_patch_file(tmp_path, capsys):
     main(["apply", "--db", str(db_path), "--out", str(patch_path)])
 
     assert patch_path.exists()
+
+
+def test_report_on_nonexistent_db_errors_clearly(tmp_path, capsys):
+    with pytest.raises(SystemExit):
+        main(["report", "--db", str(tmp_path / "does-not-exist.sqlite")])
+    captured = capsys.readouterr()
+    assert "does not exist" in captured.err
+
+
+def test_decide_on_nonexistent_db_errors_clearly(tmp_path, capsys):
+    with pytest.raises(SystemExit):
+        main(["decide", "--db", str(tmp_path / "does-not-exist.sqlite"), "somehash", "approved"])
+    captured = capsys.readouterr()
+    assert "does not exist" in captured.err
+
+
+def test_apply_on_nonexistent_db_errors_clearly(tmp_path, capsys):
+    with pytest.raises(SystemExit):
+        main(["apply", "--db", str(tmp_path / "does-not-exist.sqlite"), "--out", str(tmp_path / "out.dat")])
+    captured = capsys.readouterr()
+    assert "does not exist" in captured.err
+
+
+def test_decide_on_unknown_hash_errors_clearly(tmp_path, capsys):
+    plugins_root = _make_plugins_folder(tmp_path)
+    db_path = tmp_path / "state.sqlite"
+    main(["scan", "--plugins", str(plugins_root), "--db", str(db_path)])
+    with pytest.raises(SystemExit):
+        main(["decide", "--db", str(db_path), "not-a-real-hash", "approved"])
+    captured = capsys.readouterr()
+    assert "no finding with hash" in captured.err
+
+
+def test_apply_with_no_approved_findings_warns(tmp_path, capsys):
+    plugins_root = _make_plugins_folder(tmp_path)
+    db_path = tmp_path / "state.sqlite"
+    main(["scan", "--plugins", str(plugins_root), "--db", str(db_path)])
+    main(["apply", "--db", str(db_path), "--out", str(tmp_path / "out.dat")])
+    captured = capsys.readouterr()
+    assert "no approved findings" in captured.err
+
+
+def test_scan_on_nonexistent_plugins_path_errors_clearly(tmp_path, capsys):
+    with pytest.raises(SystemExit):
+        main(["scan", "--plugins", str(tmp_path / "nope"), "--db", str(tmp_path / "state.sqlite")])
+    captured = capsys.readouterr()
+    assert "does not exist" in captured.err
+
+
+def test_scan_on_missing_db_parent_dir_errors_clearly(tmp_path, capsys):
+    plugins_root = _make_plugins_folder(tmp_path)
+    bad_db_path = tmp_path / "nonexistent-dir" / "state.sqlite"
+    with pytest.raises(SystemExit):
+        main(["scan", "--plugins", str(plugins_root), "--db", str(bad_db_path)])
+    captured = capsys.readouterr()
+    assert "does not exist" in captured.err.lower() or "parent directory" in captured.err.lower()
+
+
+def test_apply_on_missing_out_parent_dir_errors_clearly(tmp_path, capsys):
+    plugins_root = _make_plugins_folder(tmp_path)
+    db_path = tmp_path / "state.sqlite"
+    main(["scan", "--plugins", str(plugins_root), "--db", str(db_path)])
+
+    from plugin_scanner.state import StateStore
+    store = StateStore(db_path)
+    content_hash = store.pending()[0].content_hash
+    main(["decide", "--db", str(db_path), content_hash, "approved"])
+
+    bad_out_path = tmp_path / "nonexistent-dir" / "out.dat"
+    with pytest.raises(SystemExit):
+        main(["apply", "--db", str(db_path), "--out", str(bad_out_path)])
+    captured = capsys.readouterr()
+    assert "parent directory" in captured.err.lower()

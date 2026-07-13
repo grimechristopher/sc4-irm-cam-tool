@@ -96,7 +96,14 @@ def test_decide_updates_decision(tmp_path):
         proposed_fix='{"zone_types": [8]}',
     )
     store.upsert(finding)
-    store.decide("abc123", "approved")
+    result = store.decide("abc123", "approved")
     approved = store.approved()
     assert len(approved) == 1
     assert approved[0].decision == "approved"
+    assert result is True
+
+
+def test_decide_on_unknown_hash_returns_false(tmp_path):
+    store = StateStore(tmp_path / "state.sqlite")
+    result = store.decide("does-not-exist", "approved")
+    assert result is False

@@ -84,8 +84,9 @@ class StateStore:
     def approved(self) -> list[LotFinding]:
         return self._query("decision = 'approved'")
 
-    def decide(self, content_hash: str, decision: str) -> None:
-        self._conn.execute(
+    def decide(self, content_hash: str, decision: str) -> bool:
+        cursor = self._conn.execute(
             "UPDATE lots SET decision = ? WHERE content_hash = ?", (decision, content_hash)
         )
         self._conn.commit()
+        return cursor.rowcount > 0
