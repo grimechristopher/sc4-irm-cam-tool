@@ -1,0 +1,9 @@
+[project]
+name = "plugin-scanner"
+version = "0.1.0"
+description = "SC4 Plugins folder IRM/CAM compatibility scanner"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
