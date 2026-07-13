@@ -90,14 +90,14 @@ report: query DB for decision='pending', render human-readable findings
 decide: flip `decision` on specific content_hash(es), or --all-irm-violations
         / --all-cam-candidates
 
-apply:  rebuild ONE Plugins/994-user-patches/irm-cam-compat.dat from every
+apply:  rebuild ONE Plugins/901-auto-cam-irm/irm-cam-compat.dat from every
         row currently decision='approved' — full rebuild each time, not an
         incremental append, so it's always reproducible from DB state.
         Rows whose file_path no longer exists get marked `stale` and
         excluded.
 ```
 
-Load order: `994-user-patches` sorts after all real content folders
+Load order: `901-auto-cam-irm` sorts after all real content folders
 (`400-industrial`, etc.), so the IRM same-TGI overrides win as "last loaded."
 
 ## Fix mechanics

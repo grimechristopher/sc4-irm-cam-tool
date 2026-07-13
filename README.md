@@ -22,7 +22,7 @@ every command below actually needs to work as shown:
 PYTHONPATH=src python3 -m plugin_scanner.cli scan --plugins "/path/to/Plugins" --db state.sqlite --lock "/path/to/sc4pac-plugins-lock.json"
 PYTHONPATH=src python3 -m plugin_scanner.cli report --db state.sqlite
 PYTHONPATH=src python3 -m plugin_scanner.cli decide --db state.sqlite <content_hash> approved
-PYTHONPATH=src python3 -m plugin_scanner.cli apply --db state.sqlite --out "/path/to/Plugins/994-user-patches/irm-cam-compat.dat"
+PYTHONPATH=src python3 -m plugin_scanner.cli apply --db state.sqlite --out "/path/to/Plugins/901-auto-cam-irm/irm-cam-compat.dat"
 ```
 
 `--lock` is optional on `scan`; without it, findings are still recorded but

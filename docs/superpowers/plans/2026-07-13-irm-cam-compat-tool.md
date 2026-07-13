@@ -2093,7 +2093,7 @@ without ever modifying the original mod files.
 python3 -m plugin_scanner scan --plugins "/path/to/Plugins" --db state.sqlite --lock "/path/to/sc4pac-plugins-lock.json"
 python3 -m plugin_scanner report --db state.sqlite
 python3 -m plugin_scanner decide --db state.sqlite <content_hash> approved
-python3 -m plugin_scanner apply --db state.sqlite --out "/path/to/Plugins/994-user-patches/irm-cam-compat.dat"
+python3 -m plugin_scanner apply --db state.sqlite --out "/path/to/Plugins/901-auto-cam-irm/irm-cam-compat.dat"
 ```
 
 Re-running `scan` only reasons about new or changed lots (tracked by content
