@@ -4,24 +4,25 @@ Scans a SimCity 4 Plugins folder for IRM zone-density violations and CAM
 growth-stage gaps, and writes a single override `.dat` to fix them —
 without ever modifying the original mod files.
 
+## Requirements
+
+Python >=3.11. No third-party runtime dependencies — everything used is
+from the standard library.
+
 ## Usage
 
 Run as a module (there is no installed console-script entry point, and
 `python3 -m plugin_scanner` will not work since the package has no
-`__main__.py` — invoke `plugin_scanner.cli` directly):
+`__main__.py` — invoke `plugin_scanner.cli` directly). `src` is also not
+installed as a package, so it must be made importable — the examples below
+do this by running from the repo root with `PYTHONPATH=src`, which is what
+every command below actually needs to work as shown:
 
 ```bash
-python3 -m plugin_scanner.cli scan --plugins "/path/to/Plugins" --db state.sqlite --lock "/path/to/sc4pac-plugins-lock.json"
-python3 -m plugin_scanner.cli report --db state.sqlite
-python3 -m plugin_scanner.cli decide --db state.sqlite <content_hash> approved
-python3 -m plugin_scanner.cli apply --db state.sqlite --out "/path/to/Plugins/994-user-patches/irm-cam-compat.dat"
-```
-
-`src` is not installed as a package, so make sure it's importable, e.g. by
-running from the repo root with `PYTHONPATH=src`:
-
-```bash
-PYTHONPATH=src python3 -m plugin_scanner.cli --help
+PYTHONPATH=src python3 -m plugin_scanner.cli scan --plugins "/path/to/Plugins" --db state.sqlite --lock "/path/to/sc4pac-plugins-lock.json"
+PYTHONPATH=src python3 -m plugin_scanner.cli report --db state.sqlite
+PYTHONPATH=src python3 -m plugin_scanner.cli decide --db state.sqlite <content_hash> approved
+PYTHONPATH=src python3 -m plugin_scanner.cli apply --db state.sqlite --out "/path/to/Plugins/994-user-patches/irm-cam-compat.dat"
 ```
 
 `--lock` is optional on `scan`; without it, findings are still recorded but
@@ -37,17 +38,42 @@ installing new mods. Findings that have already been decided (`approved` or
 `apply` writes a patch file even when there are no approved findings (an
 empty, no-op `.dat`), printing a warning to stderr rather than failing.
 
-All four subcommands validate their inputs up front and exit with a clear,
-specific error on stderr (rather than a stack trace) for common mistakes:
-a `--db` that doesn't exist yet for `report`/`decide`/`apply`, a `--plugins`
-path that doesn't exist, an unknown content hash passed to `decide`, or an
-`--out`/`--db` parent directory that doesn't exist.
+All four subcommands exit with a clear, specific error on stderr (rather
+than a stack trace) for common mistakes: a `--db` that doesn't exist yet
+for `report`/`decide`/`apply`, a `--plugins` path that doesn't exist, or an
+unknown content hash passed to `decide`. These are checked directly by the
+subcommand. A missing parent directory for `--out`/`--db` is instead caught
+by a generic exception handler around command dispatch in `main()` (not a
+subcommand-specific pre-flight check), but the user-facing result is the
+same: a clear error message rather than a crash.
+
+## Testing
+
+Run `pytest` from the repo root. No extra configuration is needed —
+`pyproject.toml` already sets `pythonpath = ["src"]` for pytest, so the
+`PYTHONPATH=src` prefix required above is not needed when running tests.
 
 ## Scope of this version
 
-- IRM zone-type violation detection and fixing: implemented.
+- IRM zone-type violation detection and fixing: implemented, and currently
+  only for industrial purposes (`I-D`, `I-HT`). Residential (`R$`/`R$$`/`R$$$`)
+  and Commercial (`CS$`/`CO$`) lots are recognized by the scanner (see the
+  full `DEMAND_ID` map in `constants.py`) but are never evaluated for IRM
+  violations.
 - CAM growth-stage sibling generation: detection only (`cam_status`) —
   patch generation for this is follow-up work, see
-  `docs/superpowers/specs/2026-07-13-irm-cam-compat-tool-design.md`.
+  `docs/superpowers/specs/2026-07-13-irm-cam-compat-tool-design.md`. CAM
+  detection is also industrial-only (`I-D`/`I-M`/`I-HT`); Residential and
+  Commercial lots always report `cam_status: not_applicable`, even though
+  they're otherwise recognized by the scanner.
 - I-M's old-fashioned-vs-modern style split is never auto-decided (see the
   design spec's "Known limitation").
+- `apply`'s patch-safety check can silently drop an approved finding: if
+  the pre-write verification in `patch.py` detects that regenerating the
+  lot's properties touched more than the intended Zone/Wealth/Purpose Types
+  fields, that finding is skipped rather than written, with no warning
+  printed. If an approved finding you expect doesn't show up in the
+  resulting patch file, this check likely rejected it — this can happen if
+  the underlying mod file changed between `scan` and `apply`. `apply`
+  currently only prints `Wrote {out}` and does not report how many
+  findings were actually included in the patch versus skipped.
