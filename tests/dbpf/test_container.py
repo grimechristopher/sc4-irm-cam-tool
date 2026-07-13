@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from plugin_scanner.dbpf.container import read_index, read_entry_bytes, write_dbpf, EXEMPLAR_TYPE
 
 FIXTURE_DESC = Path(__file__).parent.parent / "fixtures" / "astra_zeneca_building.sc4desc"
@@ -43,3 +45,26 @@ def test_write_dbpf_round_trips_through_read_index():
     assert entries[0].instance == 0x2222
     assert read_entry_bytes(data, entries[0]) == payload_a
     assert read_entry_bytes(data, entries[1]) == payload_b
+
+
+def test_read_index_rejects_bad_magic():
+    with pytest.raises(ValueError):
+        read_index(b"NOPE" + b"\x00" * 92)
+
+
+def test_read_index_raises_valueerror_on_truncated_buffer():
+    with pytest.raises(ValueError):
+        read_index(b"DBPF" + b"\x00" * 10)
+
+
+def test_write_dbpf_zero_entries():
+    data = write_dbpf([])
+    assert read_index(data) == []
+
+
+def test_write_dbpf_empty_payload_entry():
+    data = write_dbpf([(EXEMPLAR_TYPE, 0x1, 0x2, b"")])
+    entries = read_index(data)
+    assert len(entries) == 1
+    assert entries[0].size == 0
+    assert read_entry_bytes(data, entries[0]) == b""
