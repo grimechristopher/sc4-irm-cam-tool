@@ -151,11 +151,11 @@ cp "$SRC/mattb325.havoc-bioenhancements.yes-standard.2.0-1.sc4pac/Mattb325_Havoc
 cp "$SRC/mattb325.havoc-bioenhancements.yes-standard.2.0-1.sc4pac/Mattb325_HavocBio-0x6534284a-0x3ec1db6a-0xd4116d30.SC4Desc" \
    tests/fixtures/bundle_havoc_bio_plain_building.sc4desc
 
-cp "$SRC/mattb325.bonfolk-hosiery.yes-standard.2.0-1.sc4pac/IM\$\$3_3x4_Mattb325 Bonfolk Hosiery_6ce725f9.SC4Lot" \
+cp "$SRC/mattb325.bonfolk-hosiery.standard.1.0.0.sc4pac/IM\$\$3_3x4_Mattb325 Bonfolk Hosiery_6ce725f9.SC4Lot" \
    tests/fixtures/bundle_bonfolk_3x4_lot.sc4lot
-cp "$SRC/mattb325.bonfolk-hosiery.yes-standard.2.0-1.sc4pac/IM\$\$3_5x5_Mattb325 Bonfolk Hosiery_8ce69082.SC4Lot" \
+cp "$SRC/mattb325.bonfolk-hosiery.standard.1.0.0.sc4pac/IM\$\$3_5x5_Mattb325 Bonfolk Hosiery_8ce69082.SC4Lot" \
    tests/fixtures/bundle_bonfolk_5x5_lot.sc4lot
-cp "$SRC/mattb325.bonfolk-hosiery.yes-standard.2.0-1.sc4pac/Mattb325 Bonfolk Hosiery-0x6534284a-0x3ec1db6a-0x5d5fd9df.SC4Desc" \
+cp "$SRC/mattb325.bonfolk-hosiery.standard.1.0.0.sc4pac/Mattb325 Bonfolk Hosiery-0x6534284a-0x3ec1db6a-0x5d5fd9df.SC4Desc" \
    tests/fixtures/bundle_bonfolk_building.sc4desc
 
 cp "$SRC/mattb325.maxs-microchips.yes-standard.2.0-1.sc4pac/IHT\$\$\$2_8x8_Mattb325_Maxs_Microchips_b471d509.SC4Lot" \
