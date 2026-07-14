@@ -26,6 +26,7 @@ PROP_WORTH = 0x8A1C3E72
 PROP_ZONE_TYPES = 0x88EDC793
 PROP_WEALTH_TYPES = 0x88EDC795
 PROP_PURPOSE_TYPES = 0x88EDC796
+PROP_LOT_SIZE = 0x88EDC790  # [width_tiles, depth_tiles] -- authoritative, not a heuristic
 
 PURPOSE_NAME_TO_VALUE = {"I-R": 5, "I-D": 6, "I-M": 7, "I-HT": 8}
 PURPOSE_VALUE_TO_NAME = {v: k for k, v in PURPOSE_NAME_TO_VALUE.items()}

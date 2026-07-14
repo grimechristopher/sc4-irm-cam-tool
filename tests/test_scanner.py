@@ -11,6 +11,27 @@ from plugin_scanner.scanner import scan_folder
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
+def test_tiles_from_lot_size_property_preferred_over_occupant_size_heuristic():
+    from plugin_scanner.scanner import _tiles_from_lot_size
+
+    folder_props = {}
+    # Simulate a LotConfigurations exemplar's parsed properties directly --
+    # this is a pure function test, no DBPF file needed.
+    from plugin_scanner.dbpf.exemplar import Property
+    from plugin_scanner.constants import PROP_LOT_SIZE
+
+    props = {
+        PROP_LOT_SIZE: Property(id=PROP_LOT_SIZE, name="LotConfigPropertySize", type="Uint8", values=[8, 8], is_array=True),
+    }
+    assert _tiles_from_lot_size(props) == 64
+
+
+def test_tiles_from_lot_size_property_missing_returns_none():
+    from plugin_scanner.scanner import _tiles_from_lot_size
+
+    assert _tiles_from_lot_size({}) is None
+
+
 def test_scan_folder_finds_astra_zeneca_lot(tmp_path):
     # Lay out fixtures like a real sc4pac package folder.
     folder = tmp_path / "mattb325.astra-zeneca-laboratory.standard.1.0.0.sc4pac"

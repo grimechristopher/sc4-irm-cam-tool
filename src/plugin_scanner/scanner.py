@@ -10,6 +10,7 @@ from pathlib import Path
 from .constants import (
     PROP_CAPACITY_SATISFIED,
     PROP_GROWTH_STAGE,
+    PROP_LOT_SIZE,
     PROP_OCCUPANT_SIZE,
     PROP_PURPOSE,
     PROP_ZONE_TYPES,
@@ -31,6 +32,14 @@ class LotRecord:
     occupant_size: tuple[float, float, float] | None
     tiles: int | None
     multi_lot_bundle: bool
+
+
+def _tiles_from_lot_size(props: dict) -> int | None:
+    """Authoritative lot footprint from LotConfigPropertySize, when present."""
+    prop = props.get(PROP_LOT_SIZE)
+    if prop is None or len(prop.values) < 2:
+        return None
+    return int(prop.values[0]) * int(prop.values[1])
 
 
 def _tiles_from_occupant_size(width: float, depth: float) -> int:
