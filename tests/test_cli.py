@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -101,6 +102,37 @@ def test_apply_with_no_approved_findings_warns(tmp_path, capsys):
     main(["apply", "--db", str(db_path), "--out", str(tmp_path / "out.dat")])
     captured = capsys.readouterr()
     assert "no approved findings" in captured.err
+
+
+def test_apply_writes_json_manifest_alongside_patch(tmp_path):
+    from plugin_scanner.cli import main
+    from plugin_scanner.state import StateStore, LotFinding
+
+    db_path = tmp_path / "state.sqlite"
+    store = StateStore(db_path)
+    store.upsert(LotFinding(
+        content_hash="h1", file_path="/pkg", package_name="test:pkg",
+        lot_name=None, purpose_type="I-D", tiles=16, current_stage=1,
+        current_capacity=20, current_zone_types="9", irm_status="violation",
+        cam_status="not_applicable", proposed_fix='{"zone_types": [8]}',
+        lot_config_file=str(Path(__file__).parent / "fixtures" / "astra_zeneca_lot.sc4lot"),
+        lot_config_group=0xA8FBD372, lot_config_instance=0x3D5E601C,
+        building_file=str(Path(__file__).parent / "fixtures" / "astra_zeneca_building.sc4desc"),
+        building_group=0x3EC1DB6A, building_instance=0x3D5E6009,
+    ))
+    store.decide("h1", "approved")
+
+    out_path = tmp_path / "irm-cam-compat.dat"
+    main(["apply", "--db", str(db_path), "--out", str(out_path)])
+
+    manifest_path = tmp_path / "irm-cam-compat.manifest.json"
+    assert manifest_path.exists()
+    manifest = json.loads(manifest_path.read_text())
+    assert len(manifest["entries"]) == 1
+    entry = manifest["entries"][0]
+    assert entry["content_hash"] == "h1"
+    assert entry["package_name"] == "test:pkg"
+    assert entry["fix"] == {"zone_types": [8]}
 
 
 def test_scan_on_nonexistent_plugins_path_errors_clearly(tmp_path, capsys):

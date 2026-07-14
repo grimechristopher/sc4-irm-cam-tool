@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sqlite3
 import sys
 from pathlib import Path
@@ -72,10 +73,12 @@ def _cmd_apply(args):
             file=sys.stderr,
         )
     patch_bytes, skipped = build_patch(approved)
-    Path(args.out).write_bytes(patch_bytes)
+    out_path = Path(args.out)
+    out_path.write_bytes(patch_bytes)
     attempted = len(approved)
-    written = attempted - len(skipped)
-    print(f"Wrote {args.out} ({written} of {attempted} approved findings included)")
+    written_findings = [f for f in approved if f.content_hash not in skipped]
+    written = len(written_findings)
+    print(f"Wrote {out_path} ({written} of {attempted} approved findings included)")
     if skipped:
         print(
             f"warning: {len(skipped)} approved finding(s) could not be written "
@@ -85,6 +88,22 @@ def _cmd_apply(args):
         )
         for content_hash in skipped:
             print(f"  {content_hash}", file=sys.stderr)
+
+    manifest_path = out_path.parent / f"{out_path.stem}.manifest.json"
+    manifest = {
+        "entries": [
+            {
+                "content_hash": f.content_hash,
+                "package_name": f.package_name,
+                "file_path": f.file_path,
+                "purpose_type": f.purpose_type,
+                "fix": json.loads(f.proposed_fix) if f.proposed_fix else None,
+            }
+            for f in written_findings
+        ]
+    }
+    manifest_path.write_text(json.dumps(manifest, indent=2))
+    print(f"Wrote {manifest_path}")
 
 
 def build_parser() -> argparse.ArgumentParser:
