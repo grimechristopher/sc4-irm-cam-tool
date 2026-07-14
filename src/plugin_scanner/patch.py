@@ -78,42 +78,45 @@ def _verify_only_touched_properties_changed(original_props, new_props, touched_i
 
 
 def _find_lotconfig_exemplar(file_path: Path):
-    data = Path(file_path).read_bytes() if Path(file_path).is_file() else None
-    if data is None:
-        # file_path may be a package folder; search it for the LotConfigurations file
-        for candidate in sorted(Path(file_path).rglob("*")):
-            if candidate.suffix.lower() not in (".sc4lot",):
+    path = Path(file_path)
+    if path.is_file():
+        candidates = [path]
+    else:
+        # file_path may be a package folder; search ALL .sc4lot files in it
+        # (not just the alphabetically-first one) for the one containing a
+        # LotConfigurations exemplar -- same class of bug as
+        # _find_building_exemplar, since a folder can hold more than one
+        # .SC4Lot file (e.g. alternate lot configs).
+        candidates = [c for c in sorted(path.rglob("*")) if c.suffix.lower() == ".sc4lot"]
+    for candidate in candidates:
+        data = candidate.read_bytes()
+        for entry in read_index(data):
+            if entry.type != EXEMPLAR_TYPE:
                 continue
-            data = candidate.read_bytes()
-            break
-    if data is None:
-        return None, None, None
-    for entry in read_index(data):
-        if entry.type != EXEMPLAR_TYPE:
-            continue
-        props = read_exemplar(data, entry)
-        if props and PROP_ZONE_TYPES in props:
-            return data, entry, props
+            props = read_exemplar(data, entry)
+            if props and PROP_ZONE_TYPES in props:
+                return data, entry, props
     return None, None, None
 
 
 def _find_building_exemplar(file_path: Path):
-    data = Path(file_path).read_bytes() if Path(file_path).is_file() else None
-    if data is None:
-        # file_path may be a package folder; search it for the Building file
-        for candidate in sorted(Path(file_path).rglob("*")):
-            if candidate.suffix.lower() != ".sc4desc":
+    path = Path(file_path)
+    if path.is_file():
+        candidates = [path]
+    else:
+        # file_path may be a package folder containing several .sc4desc
+        # files (alternate building states, prop models, etc.) -- only one
+        # of which is the actual Building exemplar with a Purpose property.
+        # Search ALL of them rather than giving up after the first.
+        candidates = [c for c in sorted(path.rglob("*")) if c.suffix.lower() == ".sc4desc"]
+    for candidate in candidates:
+        data = candidate.read_bytes()
+        for entry in read_index(data):
+            if entry.type != EXEMPLAR_TYPE:
                 continue
-            data = candidate.read_bytes()
-            break
-    if data is None:
-        return None, None, None
-    for entry in read_index(data):
-        if entry.type != EXEMPLAR_TYPE:
-            continue
-        props = read_exemplar(data, entry)
-        if props and PROP_PURPOSE in props:
-            return data, entry, props
+            props = read_exemplar(data, entry)
+            if props and PROP_PURPOSE in props:
+                return data, entry, props
     return None, None, None
 
 

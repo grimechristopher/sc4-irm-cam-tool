@@ -133,6 +133,41 @@ def test_build_patch_combined_zone_types_and_growth_stage_fix_no_duplicate_tgi()
     assert props[0x27812837].values == [3]  # Growth Stage also updated, same entry
 
 
+def test_find_building_exemplar_skips_non_purpose_files_to_find_the_real_one(tmp_path):
+    from plugin_scanner.patch import _find_building_exemplar
+    from plugin_scanner.dbpf.exemplar import Property, serialize_text
+    from plugin_scanner.dbpf.container import write_dbpf, EXEMPLAR_TYPE
+
+    folder = tmp_path / "multi_desc_lot"
+    folder.mkdir()
+
+    # A prop-like .sc4desc with NO Purpose property -- sorts alphabetically
+    # before the real building file, and used to make the search give up.
+    prop_props = {
+        0x20: Property(id=0x20, name="Exemplar Name", type="String", values=["A Prop"], is_array=False),
+        0x27812810: Property(id=0x27812810, name="Occupant Size", type="Float32", values=[1.0, 1.0, 1.0], is_array=True),
+    }
+    prop_payload = serialize_text(prop_props)
+    prop_dbpf = write_dbpf([(EXEMPLAR_TYPE, 0x1, 0x2, prop_payload)])
+    (folder / "AAA_a_prop.SC4Desc").write_bytes(prop_dbpf)
+
+    # The real building, sorts alphabetically AFTER the prop file.
+    real_props = {
+        0x20: Property(id=0x20, name="Exemplar Name", type="String", values=["Real Building"], is_array=False),
+        0x27812810: Property(id=0x27812810, name="Occupant Size", type="Float32", values=[10.0, 10.0, 10.0], is_array=True),
+        0x27812833: Property(id=0x27812833, name="Purpose", type="Uint8", values=[8], is_array=False),  # I-HT
+        0x27812834: Property(id=0x27812834, name="Capacity Satisfied", type="Uint32", values=[0x4400, 100], is_array=True),
+    }
+    real_payload = serialize_text(real_props)
+    real_dbpf = write_dbpf([(EXEMPLAR_TYPE, 0x3, 0x4, real_payload)])
+    (folder / "ZZZ_the_real_building.SC4Desc").write_bytes(real_dbpf)
+
+    _data, entry, props = _find_building_exemplar(folder)
+    assert entry is not None, "should have found the real building despite it sorting after the prop file"
+    assert props[0x27812833].values == [8]
+    assert props[0x27812834].values == [0x4400, 100]
+
+
 def test_build_patch_growth_stage_fix_is_atomic_across_both_exemplars(tmp_path, monkeypatch):
     # If the Building exemplar can't be found/patched, the LotConfigurations
     # half of a growth_stage fix must NOT be written either -- no partial fix.
