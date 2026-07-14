@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 from plugin_scanner.scan_run import run_scan
@@ -111,3 +112,15 @@ def test_content_hash_stable_across_folder_move(tmp_path):
     hash_a = _content_hash(scan_folder(folder_a)[0])
     hash_b = _content_hash(scan_folder(folder_b)[0])
     assert hash_a == hash_b
+
+
+def test_run_scan_populates_growth_stage_fix_for_cam_candidate(tmp_path):
+    plugins_root = _make_plugins_folder(tmp_path)
+    store = StateStore(tmp_path / "state.sqlite")
+
+    run_scan(plugins_root, store, package_index=None)
+
+    finding = store.pending()[0]
+    assert finding.cam_status == "candidate"
+    fix = json.loads(finding.proposed_fix)
+    assert fix["growth_stage"] == 5  # natural stage 3 (16 tiles, I-HT, 292) + 2
