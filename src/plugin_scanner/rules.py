@@ -33,6 +33,37 @@ _PURPOSE_FACTORS = {
 _IRM_REQUIRED_ZONE = {"I-D": {ZONE_MEDIUM}, "I-HT": {ZONE_HIGH}}
 
 
+def natural_stage(purpose: str, tiles: int, capacity: int) -> int:
+    """The stage (1-9) whose density ratio best matches this lot's own
+    tiles/capacity -- i.e. which stage the lot's current capacity was
+    probably intended for, even if its declared Growth Stage says
+    otherwise. Used as the anchor point for CAM stage-fix targeting.
+    """
+    ratios = STAGE_VS_DENSITY[purpose]
+    best_stage = 1
+    best_diff = None
+    for i, ratio in enumerate(ratios):
+        stage = i + 1
+        implied_capacity = tiles * ratio
+        diff = abs(implied_capacity - capacity)
+        if best_diff is None or diff < best_diff:
+            best_diff = diff
+            best_stage = stage
+    return best_stage
+
+
+def cam_target_stage(natural: int) -> int:
+    """Target stage for an in-place CAM fix: two stages above the lot's
+    natural fit (mirroring the CAM manual's own convention of a 3-stage-wide
+    candidate range for a new lot, applied here toward CAM's comparatively
+    under-populated higher stages), capped at 9 -- the top of
+    STAGE_VS_DENSITY's verified range. See design spec's "CAM stage fix"
+    section for the full rationale; this is a considered policy choice, not
+    a documented standard.
+    """
+    return min(natural + 2, 9)
+
+
 def irm_violation(purpose: str, zone_types: set[int]) -> bool:
     """True if `zone_types` doesn't match IRM's required bucket for `purpose`.
 

@@ -5,6 +5,8 @@ from plugin_scanner.rules import (
     biased_bc,
     compute_derived_stats,
     STAGE_VS_DENSITY,
+    natural_stage,
+    cam_target_stage,
 )
 
 
@@ -56,3 +58,33 @@ def test_compute_derived_stats_matches_astra_zeneca_exactly():
     assert stats["bulldoze_cost"] == 274
     assert stats["construction_time"] == 27
     assert stats["max_fire_stage"] == 4
+
+
+def test_natural_stage_finds_closest_density_match():
+    # Astra Zeneca: 16 tiles, I-HT, capacity 292. Ratios: stage3=19.1->306,
+    # stage2=12.2->195, stage4=28.9->462. 306 is closest to 292.
+    assert natural_stage("I-HT", tiles=16, capacity=292) == 3
+
+
+def test_natural_stage_handles_capacity_below_stage_one():
+    # Below the lowest ratio's implied capacity -> clamp to stage 1.
+    assert natural_stage("I-HT", tiles=16, capacity=1) == 1
+
+
+def test_natural_stage_handles_capacity_above_stage_nine():
+    # Above the highest ratio's implied capacity -> clamp to stage 9.
+    assert natural_stage("I-HT", tiles=16, capacity=100000) == 9
+
+
+def test_cam_target_stage_adds_two_capped_at_nine():
+    assert cam_target_stage(3) == 5
+    assert cam_target_stage(8) == 9  # 8+2=10, capped at 9
+    assert cam_target_stage(9) == 9
+
+
+def test_cam_target_capacity_for_astra_zeneca():
+    # Full pipeline: natural stage 3 -> target stage 5 -> new capacity.
+    stage = cam_target_stage(natural_stage("I-HT", tiles=16, capacity=292))
+    assert stage == 5
+    ratio = STAGE_VS_DENSITY["I-HT"][stage - 1]
+    assert round(16 * ratio) == 674
