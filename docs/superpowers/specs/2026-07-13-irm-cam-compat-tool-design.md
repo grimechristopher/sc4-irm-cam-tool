@@ -124,18 +124,27 @@ Target stage is computed, not fixed, per lot:
    `STAGEvsDENSITY[purpose]` makes `tiles × ratio[S]` closest to the lot's
    *current* capacity (i.e., which stage the author's own capacity choice
    already best matches).
-2. Target stage = `min(natural stage + 2, 9)`. The `+2` mirrors the official
-   CAM manual's own convention for picking a stage for a *new* lot — PIM-X
-   computes a 3-stage-wide candidate range from the model's size and
-   recommends the middle of it — applied here in the direction of CAM's
-   stages 4-9, which are comparatively starved of real content (most
-   industrial mods, including IRM's own filler packs, sit at stage 1-3).
-   The ceiling of 9 matches `STAGEvsDENSITY`'s verified range (CAM extends
-   industrial to stage 10, but no verified per-stage ratio exists for 10).
-   This policy is a reasoned choice, not a documented "existing-lot
-   conversion" standard — no such standard exists (confirmed against the
-   CAM 2.5+ manual and community discussion) — so it should be understood as
-   *our* judgment call, clearly explainable but not authoritative.
+2. Target stage = `min(natural stage + 1, 9)` — the *top* of the lot's
+   natural 3-stage range `[natural-1, natural, natural+1]`. This mirrors the
+   official CAM manual's own convention for picking a stage for a *new*
+   lot — PIM-X derives a 3-stage-wide candidate range from the model's
+   geometry and recommends the *middle* of it — but applied to an *existing*
+   lot whose current stage/capacity already sits at (or near) that natural
+   middle. Since the whole point of this fix is to move the lot into CAM's
+   comparatively starved stage 4-9 range rather than leave it unchanged, the
+   top of its own natural range is the right anchor: it's the highest stage
+   still consistent with the lot's own geometry-implied density, not an
+   arbitrary jump past it. (An earlier version of this policy used `+2`,
+   reasoning from the range's *width* rather than its *top* — that shift
+   past the lot's own natural range wasn't actually grounded in the manual's
+   convention, and was corrected during implementation once the manual's
+   actual mechanism was understood.) The ceiling of 9 matches
+   `STAGEvsDENSITY`'s verified range (CAM extends industrial to stage 10,
+   but no verified per-stage ratio exists for 10). This policy is a reasoned
+   choice, not a documented "existing-lot conversion" standard — no such
+   standard exists (confirmed against the CAM 2.5+ manual and community
+   discussion) — so it should be understood as *our* judgment call, clearly
+   explainable but not authoritative.
 3. `Capacity Satisfied` = `tiles × STAGEvsDENSITY[purpose][target stage]`,
    recalculated for that lot's own tiles/purpose.
 4. Pollution (air/water/garbage), Power Consumed, Water Consumed, and
