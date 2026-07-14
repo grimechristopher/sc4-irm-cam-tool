@@ -126,41 +126,168 @@ def test_run_scan_populates_growth_stage_fix_for_cam_candidate(tmp_path):
     assert fix["growth_stage"] == 4  # natural stage 3 (16 tiles, I-HT, 292) + 1
 
 
-def test_evaluate_marks_ploppable_lot_not_applicable_for_irm_and_cam():
-    from plugin_scanner.scan_run import _evaluate
+def test_evaluate_folder_marks_ploppable_lot_not_applicable_for_irm_and_cam():
+    from plugin_scanner.scan_run import _evaluate_folder
     from plugin_scanner.scanner import LotRecord
-    from pathlib import Path
 
     record = LotRecord(
         folder=Path("/fake"), purpose="I-HT", capacity=100,
         growth_stage=255, zone_types={15}, occupant_size=(10.0, 10.0, 10.0),
         tiles=1, multi_lot_bundle=False,
-        lot_config_file=Path("/fake/lot.SC4Lot"), lot_config_group=0, lot_config_instance=0,
-        building_file=Path("/fake/building.SC4Desc"), building_group=0, building_instance=0,
+        lot_config_file=Path("/fake/l.SC4Lot"), lot_config_group=0x1, lot_config_instance=0x2,
+        building_file=Path("/fake/b.SC4Desc"), building_group=0x3, building_instance=0x4,
     )
-    irm_status, cam_status, proposed_fix = _evaluate(record)
+    irm_status, cam_status, proposed_fix = _evaluate_folder([record])[0]
     assert irm_status == "not_applicable"
     assert cam_status == "not_applicable"
     assert proposed_fix is None
 
 
-def test_evaluate_marks_im_ploppable_lot_not_applicable_for_cam():
-    # I-M has no IRM check at all (irm_violation never flags it), so before
-    # e8ecbf6 this was the most acute form of the bug: an I-M lot with
-    # ploppable zone_types={15} had zero guard anywhere and could still be
-    # evaluated for CAM candidacy purely from growth_stage. This locks in
-    # the fix for that specific path.
-    from plugin_scanner.scan_run import _evaluate
+def test_evaluate_folder_marks_im_ploppable_lot_not_applicable_for_cam():
+    from plugin_scanner.scan_run import _evaluate_folder
     from plugin_scanner.scanner import LotRecord
-    from pathlib import Path
 
     record = LotRecord(
         folder=Path("/fake"), purpose="I-M", capacity=100,
         growth_stage=1, zone_types={15}, occupant_size=(10.0, 10.0, 10.0),
         tiles=1, multi_lot_bundle=False,
-        lot_config_file=Path("/fake/lot.SC4Lot"), lot_config_group=0, lot_config_instance=0,
-        building_file=Path("/fake/building.SC4Desc"), building_group=0, building_instance=0,
+        lot_config_file=Path("/fake/l.SC4Lot"), lot_config_group=0x1, lot_config_instance=0x2,
+        building_file=Path("/fake/b.SC4Desc"), building_group=0x3, building_instance=0x4,
     )
-    irm_status, cam_status, proposed_fix = _evaluate(record)
+    irm_status, cam_status, proposed_fix = _evaluate_folder([record])[0]
     assert cam_status == "not_applicable"
+    assert proposed_fix is None
+
+
+def test_evaluate_folder_bumps_same_stage_siblings_together():
+    # bonfolk-hosiery-shaped scenario: one Building, two LotConfigs at the
+    # same current stage (3) with different footprints (12 and 25 tiles).
+    # Both must be bumped together; capacity comes from the LARGER sibling.
+    from plugin_scanner.scan_run import _evaluate_folder
+    from plugin_scanner.scanner import LotRecord
+
+    building = ("/pkg/building.SC4Desc", 0x1, 0x2)
+    small = LotRecord(
+        folder=Path("/pkg"), purpose="I-M", capacity=400, growth_stage=3,
+        zone_types={9}, occupant_size=(10.0, 10.0, 10.0), tiles=12,
+        multi_lot_bundle=False,
+        lot_config_file=Path("/pkg/small.SC4Lot"), lot_config_group=0x10, lot_config_instance=0x11,
+        building_file=Path(building[0]), building_group=building[1], building_instance=building[2],
+    )
+    large = LotRecord(
+        folder=Path("/pkg"), purpose="I-M", capacity=400, growth_stage=3,
+        zone_types={9}, occupant_size=(10.0, 10.0, 10.0), tiles=25,
+        multi_lot_bundle=False,
+        lot_config_file=Path("/pkg/large.SC4Lot"), lot_config_group=0x20, lot_config_instance=0x21,
+        building_file=Path(building[0]), building_group=building[1], building_instance=building[2],
+    )
+
+    results = _evaluate_folder([small, large])
+    assert len(results) == 2
+    for (irm_status, cam_status, proposed_fix) in results:
+        assert cam_status == "candidate"
+        assert proposed_fix["growth_stage"] == 4  # natural_stage from 25 tiles + 1
+
+    # Both siblings get the SAME target stage, computed from the larger one.
+    from plugin_scanner.rules import natural_stage, cam_target_stage
+    expected_stage = cam_target_stage(natural_stage("I-M", 25, 400))
+    assert results[0][2]["growth_stage"] == expected_stage
+    assert results[1][2]["growth_stage"] == expected_stage
+
+
+def test_evaluate_folder_leaves_lower_stage_sibling_untouched():
+    # maxs-microchips-shaped scenario: one Building shared by a stage-2
+    # LotConfig and a stage-3 LotConfig. Only the stage-3 one should be
+    # touched; the stage-2 one must come back with cam_status "ok" and no
+    # proposed_fix, even though it shares a Building with the one that IS
+    # being bumped.
+    from plugin_scanner.scan_run import _evaluate_folder
+    from plugin_scanner.scanner import LotRecord
+
+    building = ("/pkg/building.SC4Desc", 0x1, 0x2)
+    stage2 = LotRecord(
+        folder=Path("/pkg"), purpose="I-HT", capacity=780, growth_stage=2,
+        zone_types={9}, occupant_size=(10.0, 10.0, 10.0), tiles=64,
+        multi_lot_bundle=False,
+        lot_config_file=Path("/pkg/s2.SC4Lot"), lot_config_group=0x10, lot_config_instance=0x11,
+        building_file=Path(building[0]), building_group=building[1], building_instance=building[2],
+    )
+    stage3 = LotRecord(
+        folder=Path("/pkg"), purpose="I-HT", capacity=780, growth_stage=3,
+        zone_types={9}, occupant_size=(10.0, 10.0, 10.0), tiles=36,
+        multi_lot_bundle=False,
+        lot_config_file=Path("/pkg/s3.SC4Lot"), lot_config_group=0x20, lot_config_instance=0x21,
+        building_file=Path(building[0]), building_group=building[1], building_instance=building[2],
+    )
+
+    results = _evaluate_folder([stage2, stage3])
+    stage2_result, stage3_result = results
+
+    assert stage2_result[1] == "ok"
+    assert stage2_result[2] is None
+
+    assert stage3_result[1] == "candidate"
+    assert stage3_result[2]["growth_stage"] is not None
+
+
+def test_evaluate_folder_two_building_family_only_touches_top():
+    # havoc-bioenhancements-shaped scenario: two DIFFERENT Buildings, one per
+    # stage. Only the top-stage pair gets touched.
+    from plugin_scanner.scan_run import _evaluate_folder
+    from plugin_scanner.scanner import LotRecord
+
+    stage2 = LotRecord(
+        folder=Path("/pkg"), purpose="I-HT", capacity=1120, growth_stage=2,
+        zone_types={9}, occupant_size=(10.0, 10.0, 10.0), tiles=64,
+        multi_lot_bundle=False,
+        lot_config_file=Path("/pkg/s2.SC4Lot"), lot_config_group=0x10, lot_config_instance=0x11,
+        building_file=Path("/pkg/b1.SC4Desc"), building_group=0x30, building_instance=0x31,
+    )
+    stage3 = LotRecord(
+        folder=Path("/pkg"), purpose="I-HT", capacity=468, growth_stage=3,
+        zone_types={9}, occupant_size=(10.0, 10.0, 10.0), tiles=25,
+        multi_lot_bundle=False,
+        lot_config_file=Path("/pkg/s3.SC4Lot"), lot_config_group=0x20, lot_config_instance=0x21,
+        building_file=Path("/pkg/b2.SC4Desc"), building_group=0x40, building_instance=0x41,
+    )
+
+    results = _evaluate_folder([stage2, stage3])
+    stage2_result, stage3_result = results
+
+    assert stage2_result[1] == "ok"
+    assert stage2_result[2] is None
+    assert stage3_result[1] == "candidate"
+    assert stage3_result[2]["growth_stage"] is not None
+
+
+def test_evaluate_folder_unresolved_record_is_not_applicable():
+    from plugin_scanner.scan_run import _evaluate_folder
+    from plugin_scanner.scanner import LotRecord
+
+    unresolved = LotRecord(
+        folder=Path("/pkg"), purpose=None, capacity=None, growth_stage=3,
+        zone_types={9}, occupant_size=None, tiles=None, multi_lot_bundle=True,
+        lot_config_file=Path("/pkg/l.SC4Lot"), lot_config_group=0x10, lot_config_instance=0x11,
+        building_file=None, building_group=None, building_instance=None,
+    )
+    irm_status, cam_status, proposed_fix = _evaluate_folder([unresolved])[0]
+    assert cam_status == "not_applicable"
+    assert proposed_fix is None
+
+
+def test_evaluate_folder_already_camified_family_stays_ok():
+    # A family whose top stage is already above the vanilla cap (>3) must not
+    # get bumped again on a re-scan -- no ping-ponging.
+    from plugin_scanner.scan_run import _evaluate_folder
+    from plugin_scanner.scanner import LotRecord
+
+    already_fixed = LotRecord(
+        folder=Path("/pkg"), purpose="I-HT", capacity=1500, growth_stage=4,
+        zone_types={9}, occupant_size=(10.0, 10.0, 10.0), tiles=64,
+        multi_lot_bundle=False,
+        lot_config_file=Path("/pkg/l.SC4Lot"), lot_config_group=0x10, lot_config_instance=0x11,
+        building_file=Path("/pkg/b.SC4Desc"), building_group=0x30, building_instance=0x31,
+    )
+    irm_status, cam_status, proposed_fix = _evaluate_folder([already_fixed])[0]
+    assert cam_status == "ok"
     assert proposed_fix is None
