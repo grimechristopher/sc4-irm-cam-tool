@@ -21,11 +21,26 @@ CREATE TABLE IF NOT EXISTS lots (
     cam_status TEXT,
     proposed_fix TEXT,
     multi_lot_bundle INTEGER NOT NULL DEFAULT 0,
+    lot_config_file TEXT,
+    lot_config_group INTEGER,
+    lot_config_instance INTEGER,
+    building_file TEXT,
+    building_group INTEGER,
+    building_instance INTEGER,
     decision TEXT NOT NULL DEFAULT 'pending',
     first_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
     last_scanned_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 """
+
+_MIGRATION_COLUMNS = [
+    ("lot_config_file", "TEXT"),
+    ("lot_config_group", "INTEGER"),
+    ("lot_config_instance", "INTEGER"),
+    ("building_file", "TEXT"),
+    ("building_group", "INTEGER"),
+    ("building_instance", "INTEGER"),
+]
 
 
 @dataclass
@@ -44,6 +59,12 @@ class LotFinding:
     proposed_fix: str | None
     decision: str = "pending"
     multi_lot_bundle: int = 0
+    lot_config_file: str | None = None
+    lot_config_group: int | None = None
+    lot_config_instance: int | None = None
+    building_file: str | None = None
+    building_group: int | None = None
+    building_instance: int | None = None
 
 
 _COLUMNS = [f.name for f in fields(LotFinding)]
@@ -53,6 +74,11 @@ class StateStore:
     def __init__(self, db_path: Path):
         self._conn = sqlite3.connect(db_path)
         self._conn.execute(_SCHEMA)
+        for name, col_type in _MIGRATION_COLUMNS:
+            try:
+                self._conn.execute(f"ALTER TABLE lots ADD COLUMN {name} {col_type}")
+            except sqlite3.OperationalError:
+                pass  # column already exists -- fine on a fresh or already-migrated DB
         self._conn.commit()
 
     def upsert(self, finding: LotFinding) -> None:
@@ -64,6 +90,14 @@ class StateStore:
             ON CONFLICT(content_hash) DO UPDATE SET
                 file_path = excluded.file_path,
                 package_name = excluded.package_name,
+                tiles = excluded.tiles,
+                multi_lot_bundle = excluded.multi_lot_bundle,
+                lot_config_file = excluded.lot_config_file,
+                lot_config_group = excluded.lot_config_group,
+                lot_config_instance = excluded.lot_config_instance,
+                building_file = excluded.building_file,
+                building_group = excluded.building_group,
+                building_instance = excluded.building_instance,
                 last_scanned_at = datetime('now')
             """,
             {c: getattr(finding, c) for c in _COLUMNS},

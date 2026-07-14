@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from plugin_scanner.state import StateStore, LotFinding
 
 
@@ -136,3 +138,79 @@ def test_decide_on_unknown_hash_returns_false(tmp_path):
     store = StateStore(tmp_path / "state.sqlite")
     result = store.decide("does-not-exist", "approved")
     assert result is False
+
+
+def test_migration_adds_new_columns_to_pre_existing_db(tmp_path):
+    # A database created by an older version of this tool (no location
+    # columns) must not break when opened by the new code -- the columns
+    # get added in place, existing rows keep their data.
+    import sqlite3
+
+    db_path = tmp_path / "old.sqlite"
+    conn = sqlite3.connect(db_path)
+    conn.execute("""
+        CREATE TABLE lots (
+            content_hash TEXT PRIMARY KEY,
+            file_path TEXT NOT NULL,
+            package_name TEXT,
+            lot_name TEXT,
+            purpose_type TEXT,
+            tiles INTEGER,
+            current_stage INTEGER,
+            current_capacity INTEGER,
+            current_zone_types TEXT,
+            irm_status TEXT,
+            cam_status TEXT,
+            proposed_fix TEXT,
+            multi_lot_bundle INTEGER NOT NULL DEFAULT 0,
+            decision TEXT NOT NULL DEFAULT 'pending',
+            first_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
+            last_scanned_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+    """)
+    conn.execute(
+        "INSERT INTO lots (content_hash, file_path, decision) VALUES ('old1', '/some/path', 'approved')"
+    )
+    conn.commit()
+    conn.close()
+
+    store = StateStore(db_path)  # must not raise
+    approved = store.approved()
+    assert len(approved) == 1
+    assert approved[0].content_hash == "old1"
+    assert approved[0].lot_config_file is None  # new column, no data yet, but present
+
+
+def test_upsert_refreshes_location_fields_on_rescan_without_touching_decision():
+    store = StateStore(Path(":memory:"))
+    finding_v1 = LotFinding(
+        content_hash="h1", file_path="/a", package_name=None, lot_name=None,
+        purpose_type="I-HT", tiles=16, current_stage=3, current_capacity=292,
+        current_zone_types="9", irm_status="ok", cam_status="candidate",
+        proposed_fix='{"growth_stage": 4}',
+        lot_config_file="/a/lot.SC4Lot", lot_config_group=1, lot_config_instance=2,
+        building_file="/a/building.SC4Desc", building_group=3, building_instance=4,
+    )
+    store.upsert(finding_v1)
+    store.decide("h1", "approved")
+
+    # Re-scan: same hash, but the package got reinstalled at a new path, so
+    # every location field is different this time. irm/cam/proposed_fix are
+    # passed as None, matching how scan_run.py calls upsert for an
+    # already-seen hash (never re-reasons about an already-decided finding).
+    finding_v2 = LotFinding(
+        content_hash="h1", file_path="/b", package_name=None, lot_name=None,
+        purpose_type="I-HT", tiles=16, current_stage=3, current_capacity=292,
+        current_zone_types="9", irm_status=None, cam_status=None, proposed_fix=None,
+        lot_config_file="/b/lot.SC4Lot", lot_config_group=1, lot_config_instance=2,
+        building_file="/b/building.SC4Desc", building_group=3, building_instance=4,
+    )
+    store.upsert(finding_v2)
+
+    rows = store._query("content_hash = 'h1'")
+    assert len(rows) == 1
+    row = rows[0]
+    assert row.lot_config_file == "/b/lot.SC4Lot"  # refreshed
+    assert row.decision == "approved"  # untouched
+    assert row.cam_status == "candidate"  # untouched, NOT nulled out by the None passed above
+    assert row.proposed_fix == '{"growth_stage": 4}'  # untouched
