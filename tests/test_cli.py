@@ -133,6 +133,10 @@ def test_apply_writes_json_manifest_alongside_patch(tmp_path):
     assert entry["content_hash"] == "h1"
     assert entry["package_name"] == "test:pkg"
     assert entry["fix"] == {"zone_types": [8]}
+    assert entry["lot_config_group"] == 0xA8FBD372
+    assert entry["lot_config_instance"] == 0x3D5E601C
+    assert entry["building_group"] == 0x3EC1DB6A
+    assert entry["building_instance"] == 0x3D5E6009
 
 
 def test_scan_on_nonexistent_plugins_path_errors_clearly(tmp_path, capsys):

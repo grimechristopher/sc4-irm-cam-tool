@@ -70,8 +70,13 @@ def test_build_patch_skips_findings_without_zone_types_fix():
         content_hash="xyz", purpose_type="I-HT", current_stage=3, current_capacity=292,
         irm_status="ok", cam_status="candidate", proposed_fix=None,
     )
-    patch_bytes, _skipped = build_patch([finding])
+    patch_bytes, skipped = build_patch([finding])
     assert read_index(patch_bytes) == []
+    # An approved finding with no proposed_fix at all was attempted and
+    # produced nothing -- it must show up as skipped, not silently vanish
+    # (a caller like cli.py's manifest builder relies on `skipped` to know
+    # which approved findings actually landed in the .dat).
+    assert skipped == ["xyz"]
 
 
 def test_build_patch_applies_cam_growth_stage_fix_to_both_exemplars():

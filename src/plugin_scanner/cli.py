@@ -98,6 +98,10 @@ def _cmd_apply(args):
                 "file_path": f.file_path,
                 "purpose_type": f.purpose_type,
                 "fix": json.loads(f.proposed_fix) if f.proposed_fix else None,
+                "lot_config_group": f.lot_config_group,
+                "lot_config_instance": f.lot_config_instance,
+                "building_group": f.building_group,
+                "building_instance": f.building_instance,
             }
             for f in written_findings
         ]

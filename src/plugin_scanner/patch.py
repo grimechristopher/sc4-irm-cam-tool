@@ -225,7 +225,10 @@ def build_patch(findings: list[LotFinding]) -> tuple[bytes, list[str]]:
 
     eligible: list[tuple[LotFinding, dict]] = []
     for finding in findings:
-        if finding.decision != "approved" or not finding.proposed_fix:
+        if finding.decision != "approved":
+            continue
+        if not finding.proposed_fix:
+            skipped_content_hashes.append(finding.content_hash)
             continue
         if finding.multi_lot_bundle:
             skipped_content_hashes.append(finding.content_hash)
