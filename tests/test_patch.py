@@ -107,3 +107,51 @@ def test_build_patch_applies_cam_growth_stage_fix_to_both_exemplars():
     # Geometry-only stats must be UNCHANGED (Occupant Size didn't change).
     assert building_props[0x8A1C3E72].values == [274]  # Worth, from the real fixture
     assert building_props[0x49BEDA31].values == [4]  # MaxFireStage, unchanged
+
+
+def test_build_patch_combined_zone_types_and_growth_stage_fix_no_duplicate_tgi():
+    # A finding needing BOTH an IRM zone fix and a CAM stage fix must produce
+    # exactly ONE LotConfigurations entry with BOTH changes applied, not two
+    # conflicting entries for the same instance.
+    finding = LotFinding(
+        content_hash="combo1",
+        file_path=str(FIXTURE_LOT.parent),
+        package_name="test:pkg", lot_name="Test", purpose_type="I-D",
+        tiles=16, current_stage=1, current_capacity=20, current_zone_types="9",
+        irm_status="violation", cam_status="candidate",
+        proposed_fix='{"zone_types": [8], "growth_stage": 3}', decision="approved",
+    )
+
+    patch_bytes = build_patch([finding])
+    entries = read_index(patch_bytes)
+
+    lotconfig_entries = [e for e in entries if e.instance == 0x3D5E601C]
+    assert len(lotconfig_entries) == 1, "must be exactly one LotConfigurations entry, not two conflicting ones"
+
+    props = read_exemplar(patch_bytes, lotconfig_entries[0])
+    assert props[0x88EDC793].values == [8]  # Zone Types corrected
+    assert props[0x27812837].values == [3]  # Growth Stage also updated, same entry
+
+
+def test_build_patch_growth_stage_fix_is_atomic_across_both_exemplars(tmp_path, monkeypatch):
+    # If the Building exemplar can't be found/patched, the LotConfigurations
+    # half of a growth_stage fix must NOT be written either -- no partial fix.
+    # Simulate this by pointing file_path at a location that has the
+    # LotConfigurations file but not a matching Building (.sc4desc) file.
+    lot_only_dir = tmp_path / "lot_only"
+    lot_only_dir.mkdir()
+    (lot_only_dir / "lot.SC4Lot").write_bytes(FIXTURE_LOT.read_bytes())
+    # deliberately no .sc4desc copied in
+
+    finding = LotFinding(
+        content_hash="atomic1",
+        file_path=str(lot_only_dir),
+        package_name="test:pkg", lot_name="Test", purpose_type="I-HT",
+        tiles=16, current_stage=3, current_capacity=292, current_zone_types="9",
+        irm_status="ok", cam_status="candidate",
+        proposed_fix='{"growth_stage": 4}', decision="approved",
+    )
+
+    patch_bytes = build_patch([finding])
+    entries = read_index(patch_bytes)
+    assert entries == [], "growth_stage fix must be all-or-nothing: no Building half means no LotConfig half either"

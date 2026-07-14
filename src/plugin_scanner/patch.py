@@ -117,11 +117,15 @@ def _find_building_exemplar(file_path: Path):
     return None, None, None
 
 
-def _finalize_and_append(entry, props, original_props, touched_ids, entries: list) -> None:
+def _build_finalized_entry(entry, props, original_props, touched_ids):
     """Fill in unnamed properties, serialize, re-parse, run the
-    only-touched-properties-changed safety check, and append to `entries` if
-    it passes. Shared by every fix kind so they can't drift on the safety
-    check itself.
+    only-touched-properties-changed safety check, and return the entry
+    tuple if it passes (None otherwise). Shared by every fix kind so they
+    can't drift on the safety check itself. Callers decide whether/when to
+    append the result to the patch's entry list, which lets a caller hold
+    multiple candidate entries and apply them atomically as a group (see
+    `build_patch`'s handling of combined zone_types+growth_stage fixes and
+    the two halves of a growth_stage fix).
     """
     for pid, prop in props.items():
         if prop.name is None:
@@ -131,55 +135,65 @@ def _finalize_and_append(entry, props, original_props, touched_ids, entries: lis
 
     reparsed = parse_text(payload)
     if not _verify_only_touched_properties_changed(original_props, reparsed, touched_ids):
-        return
+        return None
 
-    entries.append((entry.type, entry.group, entry.instance, payload))
+    return (entry.type, entry.group, entry.instance, payload)
 
 
-def _apply_zone_types_fix(finding: LotFinding, fix: dict, entries: list) -> None:
+def _build_lotconfig_entry(finding: LotFinding, fix: dict):
+    """Build the LotConfigurations override for whichever of {Zone Types,
+    Growth Stage} are present in `fix`, as a SINGLE combined entry, so a
+    finding that needs both an IRM zone fix and a CAM stage fix doesn't
+    produce two conflicting override entries for the same instance (Bug 1).
+
+    Returns the entry tuple, or None if the exemplar can't be found or the
+    change fails its safety check.
+    """
     _data, entry, props = _find_lotconfig_exemplar(Path(finding.file_path))
     if entry is None:
-        return
+        return None
 
     original_props = copy.deepcopy(props)
+    touched_ids: set[int] = set()
 
-    new_zone_types = fix["zone_types"]
-    props[PROP_ZONE_TYPES] = Property(
-        id=PROP_ZONE_TYPES, name="LotConfigPropertyZoneTypes",
-        type="Uint8", values=new_zone_types, is_array=True,
-    )
-    if PROP_WEALTH_TYPES in props:
-        props[PROP_WEALTH_TYPES].values = [props[PROP_WEALTH_TYPES].values[0]] * len(new_zone_types)
-    if PROP_PURPOSE_TYPES in props:
-        props[PROP_PURPOSE_TYPES].values = [props[PROP_PURPOSE_TYPES].values[0]] * len(new_zone_types)
+    if "zone_types" in fix:
+        new_zone_types = fix["zone_types"]
+        props[PROP_ZONE_TYPES] = Property(
+            id=PROP_ZONE_TYPES, name="LotConfigPropertyZoneTypes",
+            type="Uint8", values=new_zone_types, is_array=True,
+        )
+        if PROP_WEALTH_TYPES in props:
+            props[PROP_WEALTH_TYPES].values = [props[PROP_WEALTH_TYPES].values[0]] * len(new_zone_types)
+        if PROP_PURPOSE_TYPES in props:
+            props[PROP_PURPOSE_TYPES].values = [props[PROP_PURPOSE_TYPES].values[0]] * len(new_zone_types)
+        touched_ids |= _ZONE_TYPES_TOUCHED_PROPERTY_IDS
 
-    _finalize_and_append(entry, props, original_props, _ZONE_TYPES_TOUCHED_PROPERTY_IDS, entries)
-
-
-def _apply_growth_stage_fix(finding: LotFinding, fix: dict, entries: list) -> None:
-    target_stage = fix["growth_stage"]
-
-    # 1. LotConfigurations exemplar: Growth Stage.
-    _lot_data, lot_entry, lot_props = _find_lotconfig_exemplar(Path(finding.file_path))
-    if lot_entry is not None:
-        original_lot_props = copy.deepcopy(lot_props)
-        lot_props[PROP_GROWTH_STAGE] = Property(
+    if "growth_stage" in fix:
+        target_stage = fix["growth_stage"]
+        props[PROP_GROWTH_STAGE] = Property(
             id=PROP_GROWTH_STAGE, name="Growth Stage",
             type="Uint8", values=[target_stage], is_array=False,
         )
-        _finalize_and_append(
-            lot_entry, lot_props, original_lot_props, _GROWTH_STAGE_LOT_TOUCHED_PROPERTY_IDS, entries
-        )
+        touched_ids |= _GROWTH_STAGE_LOT_TOUCHED_PROPERTY_IDS
 
-    # 2. Building exemplar: Capacity Satisfied + capacity-dependent stats.
+    return _build_finalized_entry(entry, props, original_props, touched_ids)
+
+
+def _build_growth_stage_building_entry(finding: LotFinding, target_stage: int):
+    """Compute the Building exemplar's Capacity Satisfied + derived-stats
+    override for a growth_stage fix, without appending it anywhere. Returns
+    None if the Building exemplar can't be found or the change fails its
+    safety check, so the caller can enforce atomicity with the
+    LotConfigurations half (Bug 2).
+    """
     _bldg_data, bldg_entry, bldg_props = _find_building_exemplar(Path(finding.file_path))
     if bldg_entry is None or PROP_OCCUPANT_SIZE not in bldg_props or PROP_CAPACITY_SATISFIED not in bldg_props:
-        return
+        return None
 
     tiles = finding.tiles
     purpose = finding.purpose_type
     if tiles is None or purpose not in STAGE_VS_DENSITY:
-        return
+        return None
 
     original_bldg_props = copy.deepcopy(bldg_props)
 
@@ -209,8 +223,8 @@ def _apply_growth_stage_fix(finding: LotFinding, fix: dict, entries: list) -> No
         id=PROP_BUILDING_VALUE, name="Building value",
         type="Sint64", values=[stats["building_value"]], is_array=False,
     )
-    _finalize_and_append(
-        bldg_entry, bldg_props, original_bldg_props, _GROWTH_STAGE_BUILDING_TOUCHED_PROPERTY_IDS, entries
+    return _build_finalized_entry(
+        bldg_entry, bldg_props, original_bldg_props, _GROWTH_STAGE_BUILDING_TOUCHED_PROPERTY_IDS
     )
 
 
@@ -222,10 +236,49 @@ def build_patch(findings: list[LotFinding]) -> bytes:
             continue
         fix = json.loads(finding.proposed_fix)
 
-        if "zone_types" in fix:
-            _apply_zone_types_fix(finding, fix, entries)
+        has_zone_types = "zone_types" in fix
+        has_growth_stage = "growth_stage" in fix
 
-        if "growth_stage" in fix:
-            _apply_growth_stage_fix(finding, fix, entries)
+        if not has_zone_types and not has_growth_stage:
+            continue
+
+        # Atomicity (Bug 2): the growth_stage fix's Building-exemplar half
+        # (Capacity Satisfied + derived stats) must succeed before its
+        # LotConfigurations-exemplar half (Growth Stage) is applied. Compute
+        # the Building half first, without appending it anywhere yet.
+        growth_stage_building_entry = None
+        if has_growth_stage:
+            growth_stage_building_entry = _build_growth_stage_building_entry(
+                finding, fix["growth_stage"]
+            )
+
+        # Only fold growth_stage into the LotConfigurations write if its
+        # Building half succeeded; a standalone zone_types fix on the same
+        # finding is independent and still applies even if growth_stage
+        # can't be applied atomically.
+        apply_growth_stage_on_lotconfig = has_growth_stage and growth_stage_building_entry is not None
+        lotconfig_fix: dict = {}
+        if has_zone_types:
+            lotconfig_fix["zone_types"] = fix["zone_types"]
+        if apply_growth_stage_on_lotconfig:
+            lotconfig_fix["growth_stage"] = fix["growth_stage"]
+
+        if not lotconfig_fix:
+            # growth_stage was requested but its Building half failed, and
+            # there's no zone_types fix to fall back to -- nothing to write.
+            continue
+
+        lotconfig_entry = _build_lotconfig_entry(finding, lotconfig_fix)
+        if lotconfig_entry is None:
+            # Whether this attempt included growth_stage or not, the
+            # LotConfigurations half didn't succeed -- if it included the
+            # growth_stage change, Bug 2 atomicity means the Building half
+            # must not be written either (handled below by simply not
+            # appending it). Nothing else to salvage for this finding.
+            continue
+
+        entries.append(lotconfig_entry)
+        if apply_growth_stage_on_lotconfig:
+            entries.append(growth_stage_building_entry)
 
     return write_dbpf(entries)
