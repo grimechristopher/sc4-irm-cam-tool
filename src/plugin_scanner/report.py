@@ -24,9 +24,10 @@ def render_report(findings: list[LotFinding]) -> str:
                 lines.append(f"  proposed fix: {f.proposed_fix}")
             if f.multi_lot_bundle:
                 lines.append(
-                    "  WARNING: multiple lots detected in this package folder -- "
-                    "purpose/capacity/zone_types above may be an incoherent mix; "
-                    "manual review recommended"
+                    "  WARNING: could not confidently correlate this lot to its "
+                    "Building exemplar (multiple candidates in this package, none "
+                    "uniquely name-matched) -- purpose/capacity above are not "
+                    "trustworthy; manual review recommended"
                 )
             lines.append("")
     return "\n".join(lines)

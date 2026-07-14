@@ -35,7 +35,7 @@ def test_render_report_warns_on_multi_lot_bundle():
     ]
     text = render_report(findings)
     assert "WARNING" in text
-    assert "multiple lots" in text
+    assert "could not confidently correlate" in text
 
 
 def test_render_report_no_warning_when_not_multi_lot_bundle():

@@ -88,6 +88,17 @@ Run `pytest` from the repo root. No extra configuration is needed —
   industrial-only (`I-D`/`I-M`/`I-HT`); Residential and Commercial lots
   always report `cam_status: not_applicable`, even though they're otherwise
   recognized by the scanner.
+- Multi-lot package folders (`multi_lot_bundle`): the scanner now correlates
+  each LotConfigurations exemplar to its own Building exemplar within a
+  folder — by exact match when there's only one Building, or by matching
+  Exemplar Names when there's more than one — instead of treating every
+  multi-file folder as unfixable. A folder is still marked `multi_lot_bundle`
+  (and left untouched) only when that correlation is genuinely ambiguous
+  (more than one Building, no confident name match for a given LotConfig).
+  When a folder holds a real multi-stage family or multiple footprint
+  variants of one building, only the lot(s) at the folder's current-highest
+  growth stage get bumped — lower stages are left completely alone, so no
+  previously-reachable stage is lost.
 - I-M's old-fashioned-vs-modern style split is never auto-decided (see the
   design spec's "Known limitation").
 - `apply`'s patch-safety check can silently drop an approved finding: if
@@ -108,7 +119,3 @@ Run `pytest` from the repo root. No extra configuration is needed —
   different packages would be treated as the same content_hash and merge
   into one DB row. This is a known, accepted trade-off (see the comment in
   `scan_run.py` near `_content_hash` for the full rationale), not a bug.
-- `patch.py`'s `_find_lotconfig_exemplar` only searches for
-  `.sc4lot`-suffixed files when locating the LotConfigurations exemplar to
-  patch — narrower than the scanner's four recognized extensions
-  (`.sc4desc`, `.sc4lot`, `.sc4model`, `.dat`).
