@@ -32,15 +32,15 @@ def test_run_scan_populates_pending_findings(tmp_path):
 
 
 def test_run_scan_threads_multi_lot_bundle_true_into_finding(tmp_path):
-    # Two LotConfigurations exemplars in the same package folder trip
-    # scanner.py's multi_lot_bundle safety signal -- run_scan must propagate
-    # that flag into the persisted LotFinding, not silently drop it.
+    # Two Buildings whose names share no relationship with the LotConfig's
+    # name -- correlation must refuse to guess, and that unresolved status
+    # must propagate into the persisted LotFinding.
     plugins = tmp_path / "Plugins" / "400-industrial"
     folder = plugins / "some-bundle.sc4pac"
     folder.mkdir(parents=True)
-    (folder / "building.SC4Desc").write_bytes((FIXTURES / "astra_zeneca_building.sc4desc").read_bytes())
-    (folder / "lot1.SC4Lot").write_bytes((FIXTURES / "astra_zeneca_lot.sc4lot").read_bytes())
-    (folder / "lot2.SC4Lot").write_bytes((FIXTURES / "astra_zeneca_lot.sc4lot").read_bytes())
+    (folder / "building_a.SC4Desc").write_bytes((FIXTURES / "bundle_havoc_bio_8x8_building.sc4desc").read_bytes())
+    (folder / "building_b.SC4Desc").write_bytes((FIXTURES / "bundle_havoc_bio_plain_building.sc4desc").read_bytes())
+    (folder / "lot.SC4Lot").write_bytes((FIXTURES / "astra_zeneca_lot.sc4lot").read_bytes())
     plugins_root = plugins.parent
     store = StateStore(tmp_path / "state.sqlite")
 
@@ -135,6 +135,8 @@ def test_evaluate_marks_ploppable_lot_not_applicable_for_irm_and_cam():
         folder=Path("/fake"), purpose="I-HT", capacity=100,
         growth_stage=255, zone_types={15}, occupant_size=(10.0, 10.0, 10.0),
         tiles=1, multi_lot_bundle=False,
+        lot_config_file=Path("/fake/lot.SC4Lot"), lot_config_group=0, lot_config_instance=0,
+        building_file=Path("/fake/building.SC4Desc"), building_group=0, building_instance=0,
     )
     irm_status, cam_status, proposed_fix = _evaluate(record)
     assert irm_status == "not_applicable"
@@ -156,6 +158,8 @@ def test_evaluate_marks_im_ploppable_lot_not_applicable_for_cam():
         folder=Path("/fake"), purpose="I-M", capacity=100,
         growth_stage=1, zone_types={15}, occupant_size=(10.0, 10.0, 10.0),
         tiles=1, multi_lot_bundle=False,
+        lot_config_file=Path("/fake/lot.SC4Lot"), lot_config_group=0, lot_config_instance=0,
+        building_file=Path("/fake/building.SC4Desc"), building_group=0, building_instance=0,
     )
     irm_status, cam_status, proposed_fix = _evaluate(record)
     assert cam_status == "not_applicable"

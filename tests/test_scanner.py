@@ -101,6 +101,89 @@ def test_scan_folder_skips_unreadable_file_and_keeps_valid_record(tmp_path):
     assert r.zone_types == {9}
 
 
+def test_scan_folder_single_building_multiple_lotconfigs_all_resolved(tmp_path):
+    # bonfolk-hosiery: one Building, two LotConfig footprint variants at the
+    # same stage. No ambiguity possible -- there's only one Building.
+    folder = tmp_path / "mattb325.bonfolk-hosiery.sc4pac"
+    folder.mkdir()
+    (folder / "building.SC4Desc").write_bytes((FIXTURES / "bundle_bonfolk_building.sc4desc").read_bytes())
+    (folder / "lot_3x4.SC4Lot").write_bytes((FIXTURES / "bundle_bonfolk_3x4_lot.sc4lot").read_bytes())
+    (folder / "lot_5x5.SC4Lot").write_bytes((FIXTURES / "bundle_bonfolk_5x5_lot.sc4lot").read_bytes())
+
+    records = scan_folder(folder)
+    assert len(records) == 2
+    for r in records:
+        assert r.multi_lot_bundle is False, "single Building means correlation is never ambiguous"
+        assert r.purpose == "I-M"
+        assert r.building_file is not None
+
+    tiles = sorted(r.tiles for r in records)
+    assert tiles == [12, 25]  # 3x4 and 5x5
+
+
+def test_scan_folder_correlates_two_buildings_by_exemplar_name(tmp_path):
+    # havoc-bioenhancements: two Buildings, each with its own dedicated
+    # LotConfig. Must correlate the "(8x8)" pair together and the plain pair
+    # together, not cross-wire them.
+    folder = tmp_path / "mattb325.havoc-bioenhancements.sc4pac"
+    folder.mkdir()
+    (folder / "building_8x8.SC4Desc").write_bytes((FIXTURES / "bundle_havoc_bio_8x8_building.sc4desc").read_bytes())
+    (folder / "building_plain.SC4Desc").write_bytes((FIXTURES / "bundle_havoc_bio_plain_building.sc4desc").read_bytes())
+    (folder / "lot_8x8.SC4Lot").write_bytes((FIXTURES / "bundle_havoc_bio_8x8_lot.sc4lot").read_bytes())
+    (folder / "lot_5x5.SC4Lot").write_bytes((FIXTURES / "bundle_havoc_bio_5x5_lot.sc4lot").read_bytes())
+
+    records = scan_folder(folder)
+    assert len(records) == 2
+    by_tiles = {r.tiles: r for r in records}
+    assert set(by_tiles) == {64, 25}  # 8x8 and 5x5
+
+    eight_by_eight = by_tiles[64]
+    assert eight_by_eight.growth_stage == 2
+    assert eight_by_eight.capacity == 1120  # the (8x8) building's own capacity
+    assert eight_by_eight.multi_lot_bundle is False
+
+    five_by_five = by_tiles[25]
+    assert five_by_five.growth_stage == 3
+    assert five_by_five.capacity == 468  # the plain building's own capacity, NOT 1120
+    assert five_by_five.multi_lot_bundle is False
+
+
+def test_scan_folder_orphan_building_never_emitted(tmp_path):
+    # old-timber-warehouses: two Buildings, but only "Baldersons" has any
+    # LotConfig referencing it in this folder. "Metalsmiths_sterling" must
+    # never appear in the output at all -- nothing points at it.
+    folder = tmp_path / "mattb325.old-timber-warehouses.sc4pac"
+    folder.mkdir()
+    (folder / "baldersons.SC4Desc").write_bytes((FIXTURES / "bundle_baldersons_building.sc4desc").read_bytes())
+    (folder / "metalsmiths.SC4Desc").write_bytes((FIXTURES / "bundle_metalsmiths_orphan_building.sc4desc").read_bytes())
+    (folder / "lot_3x3.SC4Lot").write_bytes((FIXTURES / "bundle_baldersons_3x3_lot.sc4lot").read_bytes())
+    (folder / "lot_4x4.SC4Lot").write_bytes((FIXTURES / "bundle_baldersons_4x4_lot.sc4lot").read_bytes())
+
+    records = scan_folder(folder)
+    assert len(records) == 2
+    assert all(r.purpose is not None for r in records), "both lots correlate to Baldersons, not the orphan"
+    tiles = sorted(r.tiles for r in records)
+    assert tiles == [9, 16]  # 3x3 and 4x4
+
+
+def test_scan_folder_unresolved_correlation_flagged_bundle(tmp_path):
+    # Two Buildings whose names share no substring relationship with either
+    # LotConfig's name -- correlation must refuse to guess.
+    folder = tmp_path / "ambiguous.sc4pac"
+    folder.mkdir()
+    (folder / "building_a.SC4Desc").write_bytes((FIXTURES / "bundle_havoc_bio_8x8_building.sc4desc").read_bytes())
+    (folder / "building_b.SC4Desc").write_bytes((FIXTURES / "bundle_havoc_bio_plain_building.sc4desc").read_bytes())
+    # Neither building's exemplar name ("Mattb325_HavocBio(8x8)" / "Mattb325_HavocBio")
+    # appears in this unrelated LotConfig's name.
+    (folder / "lot.SC4Lot").write_bytes((FIXTURES / "astra_zeneca_lot.sc4lot").read_bytes())
+
+    records = scan_folder(folder)
+    assert len(records) == 1
+    assert records[0].multi_lot_bundle is True
+    assert records[0].purpose is None
+    assert records[0].building_file is None
+
+
 def _malformed_recognized_exemplar_dbpf() -> bytes:
     # Payload starts with a recognized text-exemplar magic (so read_exemplar
     # commits to parse_text) but contains a garbage property line with no
