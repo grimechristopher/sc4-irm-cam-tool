@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS lots (
 """
 
 _MIGRATION_COLUMNS = [
+    ("multi_lot_bundle", "INTEGER NOT NULL DEFAULT 0"),
     ("lot_config_file", "TEXT"),
     ("lot_config_group", "INTEGER"),
     ("lot_config_instance", "INTEGER"),

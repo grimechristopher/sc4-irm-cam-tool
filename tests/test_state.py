@@ -141,9 +141,10 @@ def test_decide_on_unknown_hash_returns_false(tmp_path):
 
 
 def test_migration_adds_new_columns_to_pre_existing_db(tmp_path):
-    # A database created by an older version of this tool (no location
-    # columns) must not break when opened by the new code -- the columns
-    # get added in place, existing rows keep their data.
+    # A database created by the TRUE genesis version of this tool (commit
+    # 3da4d78 -- before even multi_lot_bundle existed, let alone the
+    # location columns) must not break when opened by the new code -- every
+    # missing column gets added in place, existing rows keep their data.
     import sqlite3
 
     db_path = tmp_path / "old.sqlite"
@@ -162,7 +163,6 @@ def test_migration_adds_new_columns_to_pre_existing_db(tmp_path):
             irm_status TEXT,
             cam_status TEXT,
             proposed_fix TEXT,
-            multi_lot_bundle INTEGER NOT NULL DEFAULT 0,
             decision TEXT NOT NULL DEFAULT 'pending',
             first_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
             last_scanned_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -179,6 +179,20 @@ def test_migration_adds_new_columns_to_pre_existing_db(tmp_path):
     assert len(approved) == 1
     assert approved[0].content_hash == "old1"
     assert approved[0].lot_config_file is None  # new column, no data yet, but present
+    assert approved[0].multi_lot_bundle == 0  # migrated column defaults sensibly
+
+    # A subsequent upsert (e.g. a re-scan) must also succeed against the
+    # migrated schema -- this is what actually raised OperationalError
+    # before multi_lot_bundle was added to _MIGRATION_COLUMNS.
+    finding = LotFinding(
+        content_hash="old1", file_path="/some/path", package_name=None, lot_name=None,
+        purpose_type="I-D", tiles=1, current_stage=1, current_capacity=5,
+        current_zone_types="8", irm_status=None, cam_status=None, proposed_fix=None,
+    )
+    store.upsert(finding)
+    approved = store.approved()
+    assert len(approved) == 1
+    assert approved[0].decision == "approved"  # untouched by the re-scan
 
 
 def test_upsert_refreshes_location_fields_on_rescan_without_touching_decision():
