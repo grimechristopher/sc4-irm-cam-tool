@@ -63,12 +63,31 @@ Run `pytest` from the repo root. No extra configuration is needed —
   and Commercial (`CS$`/`CO$`) lots are recognized by the scanner (see the
   full `DEMAND_ID` map in `constants.py`) but are never evaluated for IRM
   violations.
-- CAM growth-stage sibling generation: detection only (`cam_status`) —
-  patch generation for this is follow-up work, see
-  `docs/superpowers/specs/2026-07-13-irm-cam-compat-tool-design.md`. CAM
-  detection is also industrial-only (`I-D`/`I-M`/`I-HT`); Residential and
-  Commercial lots always report `cam_status: not_applicable`, even though
-  they're otherwise recognized by the scanner.
+- CAM growth-stage fixing: implemented, as an **in-place** patch — the
+  existing lot's Growth Stage and Capacity Satisfied (plus recalculated
+  pollution/power/water/building-value stats) are overridden directly on the
+  same TGI, rather than adding a separate higher-stage sibling lot. The
+  trade-off: the lot's original, lower stage is no longer available — a
+  small city that could grow this building at its old stage no longer can,
+  until the city reaches the new target stage's threshold. Target stage is
+  computed per lot: find the lot's "natural" stage (whichever CAM
+  density-curve stage its current capacity already best matches), then
+  target = `min(natural stage + 1, 9)`. This mirrors the CAM manual's own
+  convention for picking a stage for a *new* lot (a 3-stage-wide candidate
+  range, picking a stage within it), applied here to an *existing* lot's own
+  natural range — see
+  `docs/superpowers/specs/2026-07-13-irm-cam-compat-tool-design.md`'s "CAM
+  stage fix" section for the full rationale. This is a considered policy
+  choice made by this tool's author, not a documented CAM standard — no such
+  standard exists for converting an existing lot (confirmed against the CAM
+  2.5+ manual). A lot needing both an IRM zone fix and a CAM stage fix gets
+  both applied together in one consistent override, not two conflicting
+  entries. The fix is atomic across the two exemplars it touches
+  (LotConfigurations for Growth Stage, Building for Capacity/stats) — if
+  either half can't be applied, neither is. CAM detection and fixing remain
+  industrial-only (`I-D`/`I-M`/`I-HT`); Residential and Commercial lots
+  always report `cam_status: not_applicable`, even though they're otherwise
+  recognized by the scanner.
 - I-M's old-fashioned-vs-modern style split is never auto-decided (see the
   design spec's "Known limitation").
 - `apply`'s patch-safety check can silently drop an approved finding: if
