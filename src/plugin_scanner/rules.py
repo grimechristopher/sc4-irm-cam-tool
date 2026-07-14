@@ -38,6 +38,11 @@ def natural_stage(purpose: str, tiles: int, capacity: int) -> int:
     tiles/capacity -- i.e. which stage the lot's current capacity was
     probably intended for, even if its declared Growth Stage says
     otherwise. Used as the anchor point for CAM stage-fix targeting.
+
+    Ties favor the lower stage (strict `<` comparison, first match wins).
+    Caller must ensure `purpose` is one of STAGE_VS_DENSITY's keys
+    (I-D/I-M/I-HT) -- an out-of-range purpose raises KeyError, matching the
+    unguarded-lookup convention `compute_derived_stats` also uses.
     """
     ratios = STAGE_VS_DENSITY[purpose]
     best_stage = 1
