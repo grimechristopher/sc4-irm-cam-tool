@@ -76,6 +76,24 @@ def test_decide_on_unknown_hash_errors_clearly(tmp_path, capsys):
     assert "no finding with hash" in captured.err
 
 
+def test_apply_reports_how_many_approved_findings_were_included(tmp_path, capsys):
+    plugins_root = _make_plugins_folder(tmp_path)
+    db_path = tmp_path / "state.sqlite"
+    patch_path = tmp_path / "irm-cam-compat.dat"
+
+    main(["scan", "--plugins", str(plugins_root), "--db", str(db_path)])
+
+    from plugin_scanner.state import StateStore
+    store = StateStore(db_path)
+    content_hash = store.pending()[0].content_hash
+
+    main(["decide", "--db", str(db_path), content_hash, "approved"])
+    main(["apply", "--db", str(db_path), "--out", str(patch_path)])
+
+    captured = capsys.readouterr()
+    assert "(1 of 1 approved findings included)" in captured.out
+
+
 def test_apply_with_no_approved_findings_warns(tmp_path, capsys):
     plugins_root = _make_plugins_folder(tmp_path)
     db_path = tmp_path / "state.sqlite"

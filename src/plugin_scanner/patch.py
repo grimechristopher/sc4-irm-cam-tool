@@ -243,8 +243,9 @@ def _build_growth_stage_building_entry(finding: LotFinding, target_stage: int):
     )
 
 
-def build_patch(findings: list[LotFinding]) -> bytes:
+def build_patch(findings: list[LotFinding]) -> tuple[bytes, list[str]]:
     entries: list[tuple[int, int, int, bytes]] = []
+    skipped_content_hashes: list[str] = []
 
     for finding in findings:
         if finding.decision != "approved" or not finding.proposed_fix:
@@ -255,6 +256,7 @@ def build_patch(findings: list[LotFinding]) -> bytes:
             # documented ambiguity from scan_folder's last-write-wins
             # accumulation across multiple lots in one folder). Refuse to
             # act on it even if it was approved by mistake.
+            skipped_content_hashes.append(finding.content_hash)
             continue
         fix = json.loads(finding.proposed_fix)
 
@@ -262,7 +264,10 @@ def build_patch(findings: list[LotFinding]) -> bytes:
         has_growth_stage = "growth_stage" in fix
 
         if not has_zone_types and not has_growth_stage:
+            skipped_content_hashes.append(finding.content_hash)
             continue
+
+        entries_before = len(entries)
 
         # Atomicity (Bug 2): the growth_stage fix's Building-exemplar half
         # (Capacity Satisfied + derived stats) must succeed before its
@@ -285,22 +290,22 @@ def build_patch(findings: list[LotFinding]) -> bytes:
         if apply_growth_stage_on_lotconfig:
             lotconfig_fix["growth_stage"] = fix["growth_stage"]
 
-        if not lotconfig_fix:
-            # growth_stage was requested but its Building half failed, and
-            # there's no zone_types fix to fall back to -- nothing to write.
-            continue
+        if lotconfig_fix:
+            lotconfig_entry = _build_lotconfig_entry(finding, lotconfig_fix)
+            # If lotconfig_entry is None, the LotConfigurations half didn't
+            # succeed (exemplar not found or safety check failed) -- if it
+            # included the growth_stage change, Bug 2 atomicity means the
+            # Building half must not be written either (handled below by
+            # simply not appending it). Nothing else to salvage. If it's
+            # not None, both halves (when applicable) are written together.
+            if lotconfig_entry is not None:
+                entries.append(lotconfig_entry)
+                if apply_growth_stage_on_lotconfig:
+                    entries.append(growth_stage_building_entry)
+        # else: growth_stage was requested but its Building half failed, and
+        # there's no zone_types fix to fall back to -- nothing to write.
 
-        lotconfig_entry = _build_lotconfig_entry(finding, lotconfig_fix)
-        if lotconfig_entry is None:
-            # Whether this attempt included growth_stage or not, the
-            # LotConfigurations half didn't succeed -- if it included the
-            # growth_stage change, Bug 2 atomicity means the Building half
-            # must not be written either (handled below by simply not
-            # appending it). Nothing else to salvage for this finding.
-            continue
+        if len(entries) == entries_before:
+            skipped_content_hashes.append(finding.content_hash)
 
-        entries.append(lotconfig_entry)
-        if apply_growth_stage_on_lotconfig:
-            entries.append(growth_stage_building_entry)
-
-    return write_dbpf(entries)
+    return write_dbpf(entries), skipped_content_hashes

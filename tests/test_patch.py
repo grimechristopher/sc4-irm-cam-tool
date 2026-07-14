@@ -19,7 +19,7 @@ def test_build_patch_writes_irm_override_with_corrected_zone_types():
         proposed_fix='{"zone_types": [8]}', decision="approved",
     )
 
-    patch_bytes = build_patch([finding])
+    patch_bytes, _skipped = build_patch([finding])
 
     entries = read_index(patch_bytes)
     assert len(entries) == 1
@@ -45,7 +45,7 @@ def test_build_patch_preserves_all_properties_except_zone_types():
         current_capacity=20, current_zone_types="9", irm_status="violation",
         cam_status="not_applicable", proposed_fix='{"zone_types": [8]}', decision="approved",
     )
-    patch_bytes = build_patch([finding])
+    patch_bytes, _skipped = build_patch([finding])
     patched_entry = read_index(patch_bytes)[0]
     patched_props = read_exemplar(patch_bytes, patched_entry)
 
@@ -66,7 +66,7 @@ def test_build_patch_skips_findings_without_zone_types_fix():
         current_capacity=292, current_zone_types="9", irm_status="ok",
         cam_status="candidate", proposed_fix=None, decision="approved",
     )
-    patch_bytes = build_patch([finding])
+    patch_bytes, _skipped = build_patch([finding])
     assert read_index(patch_bytes) == []
 
 
@@ -80,7 +80,7 @@ def test_build_patch_applies_cam_growth_stage_fix_to_both_exemplars():
         proposed_fix='{"growth_stage": 4}', decision="approved",
     )
 
-    patch_bytes = build_patch([finding])
+    patch_bytes, _skipped = build_patch([finding])
     entries = read_index(patch_bytes)
 
     # Expect two entries: the LotConfigurations override (Growth Stage) and
@@ -122,7 +122,7 @@ def test_build_patch_combined_zone_types_and_growth_stage_fix_no_duplicate_tgi()
         proposed_fix='{"zone_types": [8], "growth_stage": 3}', decision="approved",
     )
 
-    patch_bytes = build_patch([finding])
+    patch_bytes, _skipped = build_patch([finding])
     entries = read_index(patch_bytes)
 
     lotconfig_entries = [e for e in entries if e.instance == 0x3D5E601C]
@@ -210,7 +210,7 @@ def test_build_patch_skips_multi_lot_bundle_findings_even_if_approved():
         proposed_fix='{"zone_types": [8]}', decision="approved",
         multi_lot_bundle=1,
     )
-    patch_bytes = build_patch([finding])
+    patch_bytes, _skipped = build_patch([finding])
     assert read_index(patch_bytes) == [], "must not act on a multi_lot_bundle finding even when approved"
 
 
@@ -233,7 +233,7 @@ def test_build_patch_growth_stage_fix_is_atomic_across_both_exemplars(tmp_path, 
         proposed_fix='{"growth_stage": 4}', decision="approved",
     )
 
-    patch_bytes = build_patch([finding])
+    patch_bytes, _skipped = build_patch([finding])
     entries = read_index(patch_bytes)
     assert entries == [], "growth_stage fix must be all-or-nothing: no Building half means no LotConfig half either"
 
@@ -258,7 +258,7 @@ def test_build_patch_combined_fix_falls_back_to_zone_types_when_building_missing
         proposed_fix='{"zone_types": [8], "growth_stage": 4}', decision="approved",
     )
 
-    patch_bytes = build_patch([finding])
+    patch_bytes, _skipped = build_patch([finding])
     entries = read_index(patch_bytes)
 
     assert len(entries) == 1, "must fall back to the zone_types-only LotConfigurations entry"
@@ -268,3 +268,48 @@ def test_build_patch_combined_fix_falls_back_to_zone_types_when_building_missing
     props = read_exemplar(patch_bytes, lotconfig_entry)
     assert props[0x88EDC793].values == [8]  # Zone Types corrected
     assert props[0x27812837].values == [3]  # Growth Stage left at original value, not 4
+
+
+def test_build_patch_reports_skipped_findings_that_produced_no_entries():
+    # A finding with multi_lot_bundle=1 is attempted (approved, has a fix)
+    # but produces nothing -- it should show up in the skipped list.
+    finding = LotFinding(
+        content_hash="skip1",
+        file_path=str(FIXTURE_LOT.parent),
+        package_name="test:pkg", lot_name="Test", purpose_type="I-D",
+        tiles=16, current_stage=1, current_capacity=20, current_zone_types="9",
+        irm_status="violation", cam_status="not_applicable",
+        proposed_fix='{"zone_types": [8]}', decision="approved",
+        multi_lot_bundle=1,
+    )
+    patch_bytes, skipped = build_patch([finding])
+    assert read_index(patch_bytes) == []
+    assert skipped == ["skip1"]
+
+
+def test_build_patch_does_not_report_unapproved_findings_as_skipped():
+    # A finding that was never approved shouldn't appear in the skipped list
+    # -- it was never attempted in the first place.
+    finding = LotFinding(
+        content_hash="notattempted1", file_path=str(FIXTURE_LOT.parent),
+        package_name=None, lot_name=None, purpose_type="I-D", tiles=16,
+        current_stage=1, current_capacity=20, current_zone_types="9",
+        irm_status="violation", cam_status="not_applicable",
+        proposed_fix='{"zone_types": [8]}', decision="pending",
+    )
+    patch_bytes, skipped = build_patch([finding])
+    assert skipped == []
+
+
+def test_build_patch_successful_finding_not_in_skipped_list():
+    finding = LotFinding(
+        content_hash="success1",
+        file_path=str(FIXTURE_LOT.parent),
+        package_name="test:pkg", lot_name="Test", purpose_type="I-D",
+        tiles=16, current_stage=1, current_capacity=20, current_zone_types="9",
+        irm_status="violation", cam_status="not_applicable",
+        proposed_fix='{"zone_types": [8]}', decision="approved",
+    )
+    patch_bytes, skipped = build_patch([finding])
+    assert len(read_index(patch_bytes)) == 1
+    assert skipped == []

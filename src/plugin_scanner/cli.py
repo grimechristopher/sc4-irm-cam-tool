@@ -71,8 +71,20 @@ def _cmd_apply(args):
             "warning: no approved findings -- writing an empty patch file with no effect in-game",
             file=sys.stderr,
         )
-    Path(args.out).write_bytes(build_patch(approved))
-    print(f"Wrote {args.out}")
+    patch_bytes, skipped = build_patch(approved)
+    Path(args.out).write_bytes(patch_bytes)
+    attempted = len(approved)
+    written = attempted - len(skipped)
+    print(f"Wrote {args.out} ({written} of {attempted} approved findings included)")
+    if skipped:
+        print(
+            f"warning: {len(skipped)} approved finding(s) could not be written "
+            "(exemplar not found, safety check failed, or multi-lot-bundle) -- "
+            "their content hashes:",
+            file=sys.stderr,
+        )
+        for content_hash in skipped:
+            print(f"  {content_hash}", file=sys.stderr)
 
 
 def build_parser() -> argparse.ArgumentParser:
