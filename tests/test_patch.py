@@ -155,3 +155,35 @@ def test_build_patch_growth_stage_fix_is_atomic_across_both_exemplars(tmp_path, 
     patch_bytes = build_patch([finding])
     entries = read_index(patch_bytes)
     assert entries == [], "growth_stage fix must be all-or-nothing: no Building half means no LotConfig half either"
+
+
+def test_build_patch_combined_fix_falls_back_to_zone_types_when_building_missing(tmp_path):
+    # A finding needing BOTH an IRM zone fix and a CAM stage fix, where the
+    # growth_stage fix's Building half can't be applied (no matching
+    # .sc4desc found), must fall back to writing the zone_types fix alone --
+    # not drop everything, and not write growth_stage without its atomic
+    # Building-side counterpart.
+    lot_only_dir = tmp_path / "lot_only"
+    lot_only_dir.mkdir()
+    (lot_only_dir / "lot.SC4Lot").write_bytes(FIXTURE_LOT.read_bytes())
+    # deliberately no .sc4desc copied in
+
+    finding = LotFinding(
+        content_hash="combofallback1",
+        file_path=str(lot_only_dir),
+        package_name="test:pkg", lot_name="Test", purpose_type="I-D",
+        tiles=16, current_stage=1, current_capacity=20, current_zone_types="9",
+        irm_status="violation", cam_status="candidate",
+        proposed_fix='{"zone_types": [8], "growth_stage": 4}', decision="approved",
+    )
+
+    patch_bytes = build_patch([finding])
+    entries = read_index(patch_bytes)
+
+    assert len(entries) == 1, "must fall back to the zone_types-only LotConfigurations entry"
+    lotconfig_entry = entries[0]
+    assert lotconfig_entry.instance == 0x3D5E601C
+
+    props = read_exemplar(patch_bytes, lotconfig_entry)
+    assert props[0x88EDC793].values == [8]  # Zone Types corrected
+    assert props[0x27812837].values == [3]  # Growth Stage left at original value, not 4
