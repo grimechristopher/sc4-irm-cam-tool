@@ -94,9 +94,27 @@ def is_growable_industrial_zone(zone_types: set[int] | None) -> bool:
     """True if `zone_types` is a non-empty set containing only real
     growable-industrial-density values (Low/Medium/High Industrial).
     False for ploppable lots (Plopped=15), civic/utility zone types
-    (Military/Airport/Seaport/Spaceport/Landfill), missing data, or any
-    mix that includes a non-industrial value -- IRM and CAM growth-stage
-    rules only apply to genuinely growable industrial zoning.
+    (Military/Airport/Seaport/Spaceport/Landfill), missing data (None or an
+    empty set -- both treated identically), or any mix that includes a
+    non-industrial value -- IRM and CAM growth-stage rules only apply to
+    genuinely growable industrial zoning.
+
+    A mixed set (e.g. one real industrial value plus a non-industrial one)
+    most plausibly indicates malformed or unusual exemplar data, rather than
+    a specific known failure mode -- erring toward not-evaluating rather
+    than guessing is the safe default. Note this is NOT what a multi-lot
+    folder bundle produces: scanner.py's scan_folder accumulator overwrites
+    zone_types per matching entry (`zone_types = new_zone_types`, no union),
+    so a folder holding one real industrial lot and one unrelated ploppable
+    lot ends up cleanly `{8}` or cleanly `{15}` (whichever file sorts last),
+    never a merged `{8, 15}`. A genuinely mixed set can only come from a
+    single exemplar whose own ZoneTypes property already lists multiple
+    values including a non-industrial one. (The real multi-lot-bundle risk
+    is purpose/zone_types cross-contamination -- purpose from one lot's
+    Building exemplar paired with zone_types from a different lot's
+    LotConfig exemplar in the same folder -- which the ploppable-rejection
+    above happens to catch on its own whenever the contaminating lot is
+    ploppable, with no "reject mixes" reasoning needed to explain it.)
     """
     if not zone_types:
         return False

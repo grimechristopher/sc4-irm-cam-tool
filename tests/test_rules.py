@@ -95,7 +95,7 @@ def test_is_growable_industrial_zone_accepts_low_medium_high():
     assert is_growable_industrial_zone({7}) is True
     assert is_growable_industrial_zone({8}) is True
     assert is_growable_industrial_zone({9}) is True
-    assert is_growable_industrial_zone({8, 9}) is True  # e.g. a multi-lot-bundle mix, still all industrial
+    assert is_growable_industrial_zone({8, 9}) is True  # unusual mix, but every value is still industrial
 
 
 def test_is_growable_industrial_zone_rejects_plopped_and_other_specials():
@@ -107,8 +107,11 @@ def test_is_growable_industrial_zone_rejects_plopped_and_other_specials():
 
 
 def test_is_growable_industrial_zone_rejects_mixed_with_non_industrial():
-    # A zone_types set that mixes a real industrial value with a non-industrial
-    # one (e.g. a multi-lot-bundle artifact merging an industrial lot's zone
-    # with a plopped reward lot's) should NOT be treated as clean industrial --
-    # err toward not-evaluating rather than evaluating on suspect data.
+    # A zone_types set mixing a real industrial value with a non-industrial one
+    # most plausibly indicates malformed or unusual exemplar data (a single
+    # exemplar's own ZoneTypes property listing multiple values including a
+    # non-industrial one) -- NOT multi-lot-bundle folder accumulation, since
+    # scanner.py's accumulator overwrites zone_types per entry rather than
+    # merging them, so it can never produce a mix from two separate lots.
+    # Err toward not-evaluating rather than evaluating on suspect data.
     assert is_growable_industrial_zone({8, 15}) is False

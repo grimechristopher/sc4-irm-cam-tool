@@ -140,3 +140,23 @@ def test_evaluate_marks_ploppable_lot_not_applicable_for_irm_and_cam():
     assert irm_status == "not_applicable"
     assert cam_status == "not_applicable"
     assert proposed_fix is None
+
+
+def test_evaluate_marks_im_ploppable_lot_not_applicable_for_cam():
+    # I-M has no IRM check at all (irm_violation never flags it), so before
+    # e8ecbf6 this was the most acute form of the bug: an I-M lot with
+    # ploppable zone_types={15} had zero guard anywhere and could still be
+    # evaluated for CAM candidacy purely from growth_stage. This locks in
+    # the fix for that specific path.
+    from plugin_scanner.scan_run import _evaluate
+    from plugin_scanner.scanner import LotRecord
+    from pathlib import Path
+
+    record = LotRecord(
+        folder=Path("/fake"), purpose="I-M", capacity=100,
+        growth_stage=1, zone_types={15}, occupant_size=(10.0, 10.0, 10.0),
+        tiles=1, multi_lot_bundle=False,
+    )
+    irm_status, cam_status, proposed_fix = _evaluate(record)
+    assert cam_status == "not_applicable"
+    assert proposed_fix is None
