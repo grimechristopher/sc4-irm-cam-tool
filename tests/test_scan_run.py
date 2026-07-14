@@ -123,4 +123,4 @@ def test_run_scan_populates_growth_stage_fix_for_cam_candidate(tmp_path):
     finding = store.pending()[0]
     assert finding.cam_status == "candidate"
     fix = json.loads(finding.proposed_fix)
-    assert fix["growth_stage"] == 5  # natural stage 3 (16 tiles, I-HT, 292) + 2
+    assert fix["growth_stage"] == 4  # natural stage 3 (16 tiles, I-HT, 292) + 1

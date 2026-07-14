@@ -76,15 +76,15 @@ def test_natural_stage_handles_capacity_above_stage_nine():
     assert natural_stage("I-HT", tiles=16, capacity=100000) == 9
 
 
-def test_cam_target_stage_adds_two_capped_at_nine():
-    assert cam_target_stage(3) == 5
-    assert cam_target_stage(8) == 9  # 8+2=10, capped at 9
+def test_cam_target_stage_adds_one_capped_at_nine():
+    assert cam_target_stage(3) == 4
+    assert cam_target_stage(8) == 9  # 8+1=9, exactly at cap
     assert cam_target_stage(9) == 9
 
 
 def test_cam_target_capacity_for_astra_zeneca():
-    # Full pipeline: natural stage 3 -> target stage 5 -> new capacity.
+    # Full pipeline: natural stage 3 -> target stage 4 -> new capacity.
     stage = cam_target_stage(natural_stage("I-HT", tiles=16, capacity=292))
-    assert stage == 5
+    assert stage == 4
     ratio = STAGE_VS_DENSITY["I-HT"][stage - 1]
-    assert round(16 * ratio) == 674
+    assert round(16 * ratio) == 462

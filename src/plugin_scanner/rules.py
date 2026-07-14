@@ -58,15 +58,23 @@ def natural_stage(purpose: str, tiles: int, capacity: int) -> int:
 
 
 def cam_target_stage(natural: int) -> int:
-    """Target stage for an in-place CAM fix: two stages above the lot's
-    natural fit (mirroring the CAM manual's own convention of a 3-stage-wide
-    candidate range for a new lot, applied here toward CAM's comparatively
-    under-populated higher stages), capped at 9 -- the top of
-    STAGE_VS_DENSITY's verified range. See design spec's "CAM stage fix"
-    section for the full rationale; this is a considered policy choice, not
-    a documented standard.
+    """Target stage for an in-place CAM fix: the top of the lot's natural
+    3-stage range `[natural-1, natural, natural+1]`, capped at 9 -- the top
+    of STAGE_VS_DENSITY's verified range.
+
+    This mirrors the CAM manual's own convention of deriving a 3-stage-wide
+    candidate range from a model's geometry and picking a stage within it
+    for a *new* lot -- but applied to an *existing* lot whose current
+    stage/capacity already sits at (or near) that range's natural middle.
+    Since the point of this fix is to move the lot into CAM's comparatively
+    starved stage 4-9 range rather than leave it unchanged, the top of its
+    own natural range is the right anchor: the highest stage still
+    consistent with the lot's own geometry-implied density, not an
+    arbitrary jump past it. See design spec's "CAM stage fix" section for
+    the full rationale; this is a considered policy choice, not a
+    documented standard.
     """
-    return min(natural + 2, 9)
+    return min(natural + 1, 9)
 
 
 def irm_violation(purpose: str, zone_types: set[int]) -> bool:
