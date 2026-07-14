@@ -41,7 +41,6 @@ from .constants import (
     PROP_OCCUPANT_SIZE,
     PROP_POLLUTION_AT_CENTER,
     PROP_POWER_CONSUMED,
-    PROP_PURPOSE,
     PROP_PURPOSE_TYPES,
     PROP_WATER_CONSUMED,
     PROP_WEALTH_TYPES,
@@ -240,20 +239,23 @@ def build_patch(findings: list[LotFinding]) -> tuple[bytes, list[str]]:
     # Findings sharing one Building exemplar (Category A footprint-variant
     # siblings) must get exactly ONE Building override between them: compute
     # it once, from whichever sibling has the largest tiles, keyed by the
-    # Building's own (file, group, instance).
-    siblings_by_building: dict[tuple, list[LotFinding]] = {}
-    target_stage_by_building: dict[tuple, int] = {}
+    # Building's own (file, group, instance). The (finding, fix) pair is
+    # carried together so the target stage used for the Building's capacity
+    # always comes from the SAME finding chosen as the tiles/purpose
+    # reference -- a separately-populated target-stage dict would silently
+    # decouple the two if a future finding set ever had siblings disagreeing
+    # on growth_stage.
+    siblings_by_building: dict[tuple, list[tuple[LotFinding, dict]]] = {}
     for finding, fix in eligible:
         if "growth_stage" in fix:
             key = _building_key(finding)
-            siblings_by_building.setdefault(key, []).append(finding)
-            target_stage_by_building[key] = fix["growth_stage"]
+            siblings_by_building.setdefault(key, []).append((finding, fix))
 
     building_entry_by_key: dict[tuple, tuple | None] = {}
     for key, siblings in siblings_by_building.items():
-        reference = max(siblings, key=lambda f: f.tiles or 0)
+        reference_finding, reference_fix = max(siblings, key=lambda pair: pair[0].tiles or 0)
         building_entry_by_key[key] = _build_growth_stage_building_entry(
-            reference, target_stage_by_building[key]
+            reference_finding, reference_fix["growth_stage"]
         )
 
     building_key_written: set[tuple] = set()
@@ -262,10 +264,8 @@ def build_patch(findings: list[LotFinding]) -> tuple[bytes, list[str]]:
         has_growth_stage = "growth_stage" in fix
         entries_before = len(entries)
 
-        apply_growth_stage_on_lotconfig = False
-        if has_growth_stage:
-            key = _building_key(finding)
-            apply_growth_stage_on_lotconfig = building_entry_by_key.get(key) is not None
+        key = _building_key(finding) if has_growth_stage else None
+        apply_growth_stage_on_lotconfig = has_growth_stage and building_entry_by_key.get(key) is not None
 
         lotconfig_fix: dict = {}
         if has_zone_types:
@@ -278,7 +278,7 @@ def build_patch(findings: list[LotFinding]) -> tuple[bytes, list[str]]:
             if lotconfig_entry is not None:
                 entries.append(lotconfig_entry)
                 if apply_growth_stage_on_lotconfig:
-                    building_key_written.add(_building_key(finding))
+                    building_key_written.add(key)
 
         if len(entries) == entries_before:
             skipped_content_hashes.append(finding.content_hash)
