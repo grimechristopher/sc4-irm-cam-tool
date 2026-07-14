@@ -161,6 +161,31 @@ def test_run_scan_end_to_end_with_real_bundle_fixtures_bumps_both_siblings(tmp_p
     stages = {json.loads(f.proposed_fix)["growth_stage"] for f in pending}
     assert len(stages) == 1
 
+    # The two siblings are a genuine _content_hash collision (identical
+    # purpose/capacity/growth_stage/zone_types/occupant_size, differing only
+    # in tiles, which _content_hash excludes) -- run_scan must have detected
+    # that and disambiguated them, or only one of the two would have
+    # survived as a distinct row (they share one PRIMARY KEY otherwise).
+    hashes = {f.content_hash for f in pending}
+    assert len(hashes) == 2
+
+
+def test_content_hash_matches_the_real_already_stored_value_for_astra_zeneca(tmp_path):
+    # This exact hash is already live in the user's real state.sqlite under
+    # decision='approved', with a fix already written to their Plugins
+    # folder. _content_hash's payload must NEVER change for a non-colliding
+    # record, or every already-approved/applied finding in every user's real
+    # database would silently orphan on next scan.
+    from plugin_scanner.scan_run import _content_hash
+    from plugin_scanner.scanner import scan_folder
+
+    plugins_root = _make_plugins_folder(tmp_path)
+    folder = plugins_root / "400-industrial" / "mattb325.astra-zeneca-laboratory.standard.1.0.0.sc4pac"
+
+    assert _content_hash(scan_folder(folder)[0]) == (
+        "a0785e10401d115a795fea7a2fe08c4e12306122f1e60633c1f2d13cbd60a705"
+    )
+
 
 def test_evaluate_folder_marks_ploppable_lot_not_applicable_for_irm_and_cam():
     from plugin_scanner.scan_run import _evaluate_folder

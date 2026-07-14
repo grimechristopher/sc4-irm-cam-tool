@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import Counter
 from pathlib import Path
 
 from .rules import cam_target_stage, irm_violation, is_growable_industrial_zone, natural_stage
@@ -14,22 +15,46 @@ from .state import LotFinding, StateStore
 _VANILLA_MAX_INDUSTRIAL_STAGE = 3
 
 
-# NOTE: hashes derived content properties plus the LotConfig's own TGI
-# (group/instance), not the raw exemplar bytes. The TGI is embedded in the
-# exemplar file itself (read from the DBPF index), so it's stable across a
-# folder being renamed/moved/copied -- see
-# test_content_hash_stable_across_folder_move, which copies identical
-# fixture bytes into two differently-named folders and still expects
-# identical hashes. Including it is required, not just defensive: two
-# distinct LotConfigs that share one Building (the exact multi-lot-bundle
-# shape _evaluate_folder exists to handle, e.g. bonfolk-hosiery's two
-# same-stage siblings) can have identical purpose/capacity/growth_stage/
-# zone_types/occupant_size -- everything sourced from the shared Building --
-# differing only in `tiles`, which is deliberately excluded from this hash
-# (see design doc's tiles-vs-content_hash note). Without the TGI, those two
-# genuinely different lots would hash identically and collide on
-# content_hash's PRIMARY KEY, silently dropping one of the two findings.
+# NOTE: hashes derived content properties, not the raw exemplar TGI + bytes.
+# This is a known trade-off: two genuinely different lots with identical
+# stats in different folders would collide. A full fix would need
+# scanner.py's LotRecord to carry TGI/raw exemplar bytes; deferred for now.
+#
+# This exact formula (and no other field) MUST stay stable for any record
+# that doesn't collide with a sibling in the same scan pass: it's already
+# live in every user's real state.sqlite, including rows with
+# decision='approved' whose fix has already been written to their Plugins
+# folder. Changing it here would silently orphan those rows on next scan --
+# see test_content_hash_matches_the_real_already_stored_value_for_astra_zeneca,
+# which locks in the exact hash already stored for a real approved finding.
+# The disambiguation needed for genuine same-Building siblings (identical
+# purpose/capacity/growth_stage/zone_types/occupant_size, differing only in
+# `tiles`, which is deliberately excluded here) lives in
+# _disambiguated_content_hash below, applied only when run_scan detects an
+# actual collision within one folder's own records -- never unconditionally.
 def _content_hash(record: LotRecord) -> str:
+    payload = json.dumps(
+        {
+            "purpose": record.purpose,
+            "capacity": record.capacity,
+            "growth_stage": record.growth_stage,
+            "zone_types": sorted(record.zone_types) if record.zone_types else None,
+            "occupant_size": record.occupant_size,
+        },
+        sort_keys=True,
+    ).encode()
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _disambiguated_content_hash(record: LotRecord) -> str:
+    """Only used when _content_hash collides with a sibling within the same
+    scan pass (e.g. two LotConfigs sharing one Building, differing only in
+    tiles, which _content_hash deliberately excludes). Folds in the
+    LotConfig's own TGI -- stable across folder moves since it's embedded in
+    the exemplar file's own bytes, not derived from the path -- to break the
+    tie. Never used for a record that doesn't collide, so it can't disturb
+    any already-stored hash for a lot that was never ambiguous.
+    """
     payload = json.dumps(
         {
             "purpose": record.purpose,
@@ -122,8 +147,14 @@ def run_scan(plugins_root: Path, store: StateStore, package_index: PackageIndex 
         evaluations = _evaluate_folder(records)
         package_name = package_index.package_for_path(str(folder)) if package_index else None
 
-        for record, (irm_status, cam_status, proposed_fix) in zip(records, evaluations):
-            content_hash = _content_hash(record)
+        base_hashes = [_content_hash(r) for r in records]
+        collision_counts = Counter(base_hashes)
+        content_hashes = [
+            base_hash if collision_counts[base_hash] == 1 else _disambiguated_content_hash(record)
+            for record, base_hash in zip(records, base_hashes)
+        ]
+
+        for record, content_hash, (irm_status, cam_status, proposed_fix) in zip(records, content_hashes, evaluations):
             zone_types_str = ",".join(map(str, sorted(record.zone_types))) if record.zone_types else None
             already_seen = store.has_seen(content_hash)
 
