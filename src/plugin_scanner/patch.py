@@ -89,13 +89,19 @@ def _find_lotconfig_exemplar(file_path: Path):
         # .SC4Lot file (e.g. alternate lot configs).
         candidates = [c for c in sorted(path.rglob("*")) if c.suffix.lower() == ".sc4lot"]
     for candidate in candidates:
-        data = candidate.read_bytes()
-        for entry in read_index(data):
-            if entry.type != EXEMPLAR_TYPE:
-                continue
-            props = read_exemplar(data, entry)
-            if props and PROP_ZONE_TYPES in props:
-                return data, entry, props
+        try:
+            data = candidate.read_bytes()
+            for entry in read_index(data):
+                if entry.type != EXEMPLAR_TYPE:
+                    continue
+                props = read_exemplar(data, entry)
+                if props and PROP_ZONE_TYPES in props:
+                    return data, entry, props
+        except (ValueError, OSError, IndexError):
+            # Malformed/corrupt candidate file -- skip it and keep looking,
+            # same as "no match in this file" (matches scanner.py's
+            # scan_folder convention for exactly this situation).
+            continue
     return None, None, None
 
 
@@ -110,13 +116,19 @@ def _find_building_exemplar(file_path: Path):
         # Search ALL of them rather than giving up after the first.
         candidates = [c for c in sorted(path.rglob("*")) if c.suffix.lower() == ".sc4desc"]
     for candidate in candidates:
-        data = candidate.read_bytes()
-        for entry in read_index(data):
-            if entry.type != EXEMPLAR_TYPE:
-                continue
-            props = read_exemplar(data, entry)
-            if props and PROP_PURPOSE in props:
-                return data, entry, props
+        try:
+            data = candidate.read_bytes()
+            for entry in read_index(data):
+                if entry.type != EXEMPLAR_TYPE:
+                    continue
+                props = read_exemplar(data, entry)
+                if props and PROP_PURPOSE in props:
+                    return data, entry, props
+        except (ValueError, OSError, IndexError):
+            # Malformed/corrupt candidate file -- skip it and keep looking,
+            # same as "no match in this file" (matches scanner.py's
+            # scan_folder convention for exactly this situation).
+            continue
     return None, None, None
 
 
@@ -236,6 +248,13 @@ def build_patch(findings: list[LotFinding]) -> bytes:
 
     for finding in findings:
         if finding.decision != "approved" or not finding.proposed_fix:
+            continue
+        if finding.multi_lot_bundle:
+            # A multi_lot_bundle finding's diagnosis may not correspond to
+            # the same lot the fix would actually be applied to (a known,
+            # documented ambiguity from scan_folder's last-write-wins
+            # accumulation across multiple lots in one folder). Refuse to
+            # act on it even if it was approved by mistake.
             continue
         fix = json.loads(finding.proposed_fix)
 

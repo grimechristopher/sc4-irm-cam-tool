@@ -168,6 +168,52 @@ def test_find_building_exemplar_skips_non_purpose_files_to_find_the_real_one(tmp
     assert props[0x27812834].values == [0x4400, 100]
 
 
+def test_find_lotconfig_exemplar_skips_non_zonetypes_files_to_find_the_real_one(tmp_path):
+    from plugin_scanner.patch import _find_lotconfig_exemplar
+    from plugin_scanner.dbpf.exemplar import Property, serialize_text
+    from plugin_scanner.dbpf.container import write_dbpf, EXEMPLAR_TYPE
+
+    folder = tmp_path / "multi_lot_folder"
+    folder.mkdir()
+
+    # A .sc4lot with NO Zone Types property -- sorts alphabetically before
+    # the real lot config, and used to make the search give up.
+    decoy_props = {
+        0x20: Property(id=0x20, name="Exemplar Name", type="String", values=["A Decoy Lot"], is_array=False),
+    }
+    decoy_payload = serialize_text(decoy_props)
+    decoy_dbpf = write_dbpf([(EXEMPLAR_TYPE, 0x5, 0x6, decoy_payload)])
+    (folder / "AAA_a_decoy.SC4Lot").write_bytes(decoy_dbpf)
+
+    # The real LotConfigurations, sorts alphabetically AFTER the decoy.
+    real_props = {
+        0x20: Property(id=0x20, name="Exemplar Name", type="String", values=["Real Lot"], is_array=False),
+        0x88EDC793: Property(id=0x88EDC793, name="LotConfigPropertyZoneTypes", type="Uint8", values=[9], is_array=True),
+        0x27812837: Property(id=0x27812837, name="Growth Stage", type="Uint8", values=[3], is_array=False),
+    }
+    real_payload = serialize_text(real_props)
+    real_dbpf = write_dbpf([(EXEMPLAR_TYPE, 0x7, 0x8, real_payload)])
+    (folder / "ZZZ_the_real_lot.SC4Lot").write_bytes(real_dbpf)
+
+    _data, entry, props = _find_lotconfig_exemplar(folder)
+    assert entry is not None, "should have found the real lot config despite it sorting after the decoy"
+    assert props[0x88EDC793].values == [9]
+
+
+def test_build_patch_skips_multi_lot_bundle_findings_even_if_approved():
+    finding = LotFinding(
+        content_hash="bundle1",
+        file_path=str(FIXTURE_LOT.parent),
+        package_name="test:pkg", lot_name="Test", purpose_type="I-D",
+        tiles=16, current_stage=1, current_capacity=20, current_zone_types="9",
+        irm_status="violation", cam_status="not_applicable",
+        proposed_fix='{"zone_types": [8]}', decision="approved",
+        multi_lot_bundle=1,
+    )
+    patch_bytes = build_patch([finding])
+    assert read_index(patch_bytes) == [], "must not act on a multi_lot_bundle finding even when approved"
+
+
 def test_build_patch_growth_stage_fix_is_atomic_across_both_exemplars(tmp_path, monkeypatch):
     # If the Building exemplar can't be found/patched, the LotConfigurations
     # half of a growth_stage fix must NOT be written either -- no partial fix.
