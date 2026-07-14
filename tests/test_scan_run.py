@@ -124,3 +124,19 @@ def test_run_scan_populates_growth_stage_fix_for_cam_candidate(tmp_path):
     assert finding.cam_status == "candidate"
     fix = json.loads(finding.proposed_fix)
     assert fix["growth_stage"] == 4  # natural stage 3 (16 tiles, I-HT, 292) + 1
+
+
+def test_evaluate_marks_ploppable_lot_not_applicable_for_irm_and_cam():
+    from plugin_scanner.scan_run import _evaluate
+    from plugin_scanner.scanner import LotRecord
+    from pathlib import Path
+
+    record = LotRecord(
+        folder=Path("/fake"), purpose="I-HT", capacity=100,
+        growth_stage=255, zone_types={15}, occupant_size=(10.0, 10.0, 10.0),
+        tiles=1, multi_lot_bundle=False,
+    )
+    irm_status, cam_status, proposed_fix = _evaluate(record)
+    assert irm_status == "not_applicable"
+    assert cam_status == "not_applicable"
+    assert proposed_fix is None

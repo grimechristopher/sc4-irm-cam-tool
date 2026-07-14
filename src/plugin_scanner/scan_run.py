@@ -6,7 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from .rules import cam_target_stage, irm_violation, natural_stage
+from .rules import cam_target_stage, irm_violation, is_growable_industrial_zone, natural_stage
 from .scanner import LotRecord, scan_folder
 from .sc4pac_meta import PackageIndex
 from .state import LotFinding, StateStore
@@ -37,7 +37,7 @@ def _evaluate(record: LotRecord) -> tuple[str, str, dict | None]:
     cam_status = "not_applicable"
     proposed_fix: dict = {}
 
-    if record.purpose in ("I-D", "I-HT") and record.zone_types is not None:
+    if record.purpose in ("I-D", "I-HT") and is_growable_industrial_zone(record.zone_types):
         if irm_violation(record.purpose, record.zone_types):
             irm_status = "violation"
             required = {"I-D": 8, "I-HT": 9}[record.purpose]
@@ -45,7 +45,11 @@ def _evaluate(record: LotRecord) -> tuple[str, str, dict | None]:
         else:
             irm_status = "ok"
 
-    if record.purpose in ("I-D", "I-M", "I-HT") and record.growth_stage is not None:
+    if (
+        record.purpose in ("I-D", "I-M", "I-HT")
+        and record.growth_stage is not None
+        and is_growable_industrial_zone(record.zone_types)
+    ):
         if record.growth_stage <= _VANILLA_MAX_INDUSTRIAL_STAGE:
             cam_status = "candidate"
             if record.tiles and record.capacity is not None:

@@ -90,6 +90,20 @@ def irm_violation(purpose: str, zone_types: set[int]) -> bool:
     return zone_types != required
 
 
+def is_growable_industrial_zone(zone_types: set[int] | None) -> bool:
+    """True if `zone_types` is a non-empty set containing only real
+    growable-industrial-density values (Low/Medium/High Industrial).
+    False for ploppable lots (Plopped=15), civic/utility zone types
+    (Military/Airport/Seaport/Spaceport/Landfill), missing data, or any
+    mix that includes a non-industrial value -- IRM and CAM growth-stage
+    rules only apply to genuinely growable industrial zoning.
+    """
+    if not zone_types:
+        return False
+    industrial_values = {ZONE_LOW, ZONE_MEDIUM, ZONE_HIGH}
+    return zone_types.issubset(industrial_values)
+
+
 def biased_bc(capacity: int) -> int:
     return round(min(500, capacity) * max(1, math.sqrt(capacity / 500)))
 

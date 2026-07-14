@@ -7,6 +7,7 @@ from plugin_scanner.rules import (
     STAGE_VS_DENSITY,
     natural_stage,
     cam_target_stage,
+    is_growable_industrial_zone,
 )
 
 
@@ -88,3 +89,26 @@ def test_cam_target_capacity_for_astra_zeneca():
     assert stage == 4
     ratio = STAGE_VS_DENSITY["I-HT"][stage - 1]
     assert round(16 * ratio) == 462
+
+
+def test_is_growable_industrial_zone_accepts_low_medium_high():
+    assert is_growable_industrial_zone({7}) is True
+    assert is_growable_industrial_zone({8}) is True
+    assert is_growable_industrial_zone({9}) is True
+    assert is_growable_industrial_zone({8, 9}) is True  # e.g. a multi-lot-bundle mix, still all industrial
+
+
+def test_is_growable_industrial_zone_rejects_plopped_and_other_specials():
+    assert is_growable_industrial_zone({15}) is False  # Plopped building
+    assert is_growable_industrial_zone({10}) is False  # Military
+    assert is_growable_industrial_zone({0}) is False   # None
+    assert is_growable_industrial_zone(set()) is False # empty
+    assert is_growable_industrial_zone(None) is False  # missing entirely
+
+
+def test_is_growable_industrial_zone_rejects_mixed_with_non_industrial():
+    # A zone_types set that mixes a real industrial value with a non-industrial
+    # one (e.g. a multi-lot-bundle artifact merging an industrial lot's zone
+    # with a plopped reward lot's) should NOT be treated as clean industrial --
+    # err toward not-evaluating rather than evaluating on suspect data.
+    assert is_growable_industrial_zone({8, 15}) is False
