@@ -3,6 +3,7 @@ from pathlib import Path
 from plugin_scanner.dbpf.container import read_index, read_entry_bytes, EXEMPLAR_TYPE
 from plugin_scanner.dbpf.entry_reader import read_exemplar
 from plugin_scanner.patch import build_patch
+from plugin_scanner.rules import compute_derived_stats
 from plugin_scanner.state import LotFinding
 
 FIXTURE_LOT = Path(__file__).parent / "fixtures" / "astra_zeneca_lot.sc4lot"
@@ -67,3 +68,42 @@ def test_build_patch_skips_findings_without_zone_types_fix():
     )
     patch_bytes = build_patch([finding])
     assert read_index(patch_bytes) == []
+
+
+def test_build_patch_applies_cam_growth_stage_fix_to_both_exemplars():
+    finding = LotFinding(
+        content_hash="cam1",
+        file_path=str(FIXTURE_LOT.parent),  # the fixtures folder contains both real files
+        package_name="test:pkg", lot_name="Test", purpose_type="I-HT",
+        tiles=16, current_stage=3, current_capacity=292, current_zone_types="9",
+        irm_status="ok", cam_status="candidate",
+        proposed_fix='{"growth_stage": 4}', decision="approved",
+    )
+
+    patch_bytes = build_patch([finding])
+    entries = read_index(patch_bytes)
+
+    # Expect two entries: the LotConfigurations override (Growth Stage) and
+    # the Building override (Capacity Satisfied + derived stats), same
+    # instances as the two real fixture files.
+    assert len(entries) == 2
+
+    lotconfig_entry = next(e for e in entries if e.instance == 0x3D5E601C)
+    lotconfig_props = read_exemplar(patch_bytes, lotconfig_entry)
+    assert lotconfig_props[0x27812837].values == [4]  # Growth Stage
+
+    building_entry = next(e for e in entries if e.instance != 0x3D5E601C)
+    building_props = read_exemplar(patch_bytes, building_entry)
+    expected_capacity = round(16 * 28.9)  # I-HT stage 4 ratio
+    assert building_props[0x27812834].values == [0x4400, expected_capacity]
+
+    # Recomputed stats should match rules.compute_derived_stats exactly for
+    # the new capacity, using the ORIGINAL Occupant Size (unchanged model).
+    stats = compute_derived_stats("I-HT", expected_capacity, 61.2313, 18.7903, 63.129)
+    assert building_props[0x27812851].values[0] == stats["pollution_air"]
+    assert building_props[0x27812854].values == [stats["power_consumed"]]
+    assert building_props[0xC8ED2D84].values == [stats["water_consumed"]]
+    assert building_props[0xE91A0B5F].values == [stats["building_value"]]
+    # Geometry-only stats must be UNCHANGED (Occupant Size didn't change).
+    assert building_props[0x8A1C3E72].values == [274]  # Worth, from the real fixture
+    assert building_props[0x49BEDA31].values == [4]  # MaxFireStage, unchanged
