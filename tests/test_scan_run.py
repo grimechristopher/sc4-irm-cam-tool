@@ -126,6 +126,42 @@ def test_run_scan_populates_growth_stage_fix_for_cam_candidate(tmp_path):
     assert fix["growth_stage"] == 4  # natural stage 3 (16 tiles, I-HT, 292) + 1
 
 
+def test_run_scan_end_to_end_with_real_bundle_fixtures_bumps_both_siblings(tmp_path):
+    # bonfolk-hosiery-shaped real fixtures: one Building, two same-stage
+    # LotConfig footprint variants. Exercises run_scan's zip(records,
+    # evaluations) pairing and per-record location-field persistence through
+    # the actual DB layer, not just _evaluate_folder in isolation.
+    plugins = tmp_path / "Plugins" / "400-industrial"
+    folder = plugins / "mattb325.bonfolk-hosiery.sc4pac"
+    folder.mkdir(parents=True)
+    (folder / "building.SC4Desc").write_bytes((FIXTURES / "bundle_bonfolk_building.sc4desc").read_bytes())
+    (folder / "lot_3x4.SC4Lot").write_bytes((FIXTURES / "bundle_bonfolk_3x4_lot.sc4lot").read_bytes())
+    (folder / "lot_5x5.SC4Lot").write_bytes((FIXTURES / "bundle_bonfolk_5x5_lot.sc4lot").read_bytes())
+    plugins_root = plugins.parent
+    store = StateStore(tmp_path / "state.sqlite")
+
+    run_scan(plugins_root, store, package_index=None)
+
+    pending = store.pending()
+    assert len(pending) == 2
+    for finding in pending:
+        assert finding.cam_status == "candidate"
+        assert finding.multi_lot_bundle == 0
+        fix = json.loads(finding.proposed_fix)
+        assert "growth_stage" in fix
+        # Location fields must be populated correctly per-record, not
+        # cross-wired between the two siblings.
+        assert finding.lot_config_file is not None
+        assert finding.building_file is not None
+
+    # Both siblings share one Building but must have DIFFERENT LotConfig
+    # instances (they're two distinct lots), and the SAME target stage.
+    instances = {f.lot_config_instance for f in pending}
+    assert len(instances) == 2
+    stages = {json.loads(f.proposed_fix)["growth_stage"] for f in pending}
+    assert len(stages) == 1
+
+
 def test_evaluate_folder_marks_ploppable_lot_not_applicable_for_irm_and_cam():
     from plugin_scanner.scan_run import _evaluate_folder
     from plugin_scanner.scanner import LotRecord

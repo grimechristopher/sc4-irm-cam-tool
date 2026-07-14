@@ -14,10 +14,21 @@ from .state import LotFinding, StateStore
 _VANILLA_MAX_INDUSTRIAL_STAGE = 3
 
 
-# NOTE: hashes derived content properties, not the raw exemplar TGI + bytes.
-# This is a known trade-off: two genuinely different lots with identical
-# stats in different folders would collide. A full fix would need
-# scanner.py's LotRecord to carry TGI/raw exemplar bytes; deferred for now.
+# NOTE: hashes derived content properties plus the LotConfig's own TGI
+# (group/instance), not the raw exemplar bytes. The TGI is embedded in the
+# exemplar file itself (read from the DBPF index), so it's stable across a
+# folder being renamed/moved/copied -- see
+# test_content_hash_stable_across_folder_move, which copies identical
+# fixture bytes into two differently-named folders and still expects
+# identical hashes. Including it is required, not just defensive: two
+# distinct LotConfigs that share one Building (the exact multi-lot-bundle
+# shape _evaluate_folder exists to handle, e.g. bonfolk-hosiery's two
+# same-stage siblings) can have identical purpose/capacity/growth_stage/
+# zone_types/occupant_size -- everything sourced from the shared Building --
+# differing only in `tiles`, which is deliberately excluded from this hash
+# (see design doc's tiles-vs-content_hash note). Without the TGI, those two
+# genuinely different lots would hash identically and collide on
+# content_hash's PRIMARY KEY, silently dropping one of the two findings.
 def _content_hash(record: LotRecord) -> str:
     payload = json.dumps(
         {
@@ -26,6 +37,8 @@ def _content_hash(record: LotRecord) -> str:
             "growth_stage": record.growth_stage,
             "zone_types": sorted(record.zone_types) if record.zone_types else None,
             "occupant_size": record.occupant_size,
+            "lot_config_group": record.lot_config_group,
+            "lot_config_instance": record.lot_config_instance,
         },
         sort_keys=True,
     ).encode()
