@@ -109,24 +109,59 @@ entries). Before writing, the tool diffs its generated property set against
 the parsed original and asserts only those fields differ — abort with a
 report error rather than write a mismatched override.
 
-**CAM sibling addition** (a building family with only low CAM stages
-available): new TGI (derived deterministically from the original's IID,
-collision-checked against everything seen this run), reusing the original's
-model/prop resource keys, with:
-- `Growth Stage` = target stage
-- `Capacity Satisfied` = `tiles × STAGEvsDENSITY[purpose][stage]`
-- Pollution (air/water/garbage), Power Consumed, Water Consumed, Building
-  Value, Bulldoze Cost, Construction Time, and MaxFireStage all recomputed
-  from that new capacity using the PIM-X-derived formulas, so the sibling is
-  a fully consistent stat block rather than a bare capacity bump.
+**CAM stage fix** (a lot only available at CAM's vanilla-compatible stages,
+≤3): patches the existing lot **in place** — same TGI, same mechanism as the
+IRM fix above — rather than adding a new sibling lot at a new ID. This is a
+deliberate simplification over the original sibling-lot design: it reuses
+the already-built same-instance-override + safety-check machinery instead of
+needing new-ID minting and collision handling, at the cost of the lot's
+original lower stage no longer being available (a small city that could
+previously grow this building at stage 3 no longer can, until the city
+reaches the new target stage's threshold).
+
+Target stage is computed, not fixed, per lot:
+1. Find the lot's "natural" stage — whichever stage `S` in
+   `STAGEvsDENSITY[purpose]` makes `tiles × ratio[S]` closest to the lot's
+   *current* capacity (i.e., which stage the author's own capacity choice
+   already best matches).
+2. Target stage = `min(natural stage + 2, 9)`. The `+2` mirrors the official
+   CAM manual's own convention for picking a stage for a *new* lot — PIM-X
+   computes a 3-stage-wide candidate range from the model's size and
+   recommends the middle of it — applied here in the direction of CAM's
+   stages 4-9, which are comparatively starved of real content (most
+   industrial mods, including IRM's own filler packs, sit at stage 1-3).
+   The ceiling of 9 matches `STAGEvsDENSITY`'s verified range (CAM extends
+   industrial to stage 10, but no verified per-stage ratio exists for 10).
+   This policy is a reasoned choice, not a documented "existing-lot
+   conversion" standard — no such standard exists (confirmed against the
+   CAM 2.5+ manual and community discussion) — so it should be understood as
+   *our* judgment call, clearly explainable but not authoritative.
+3. `Capacity Satisfied` = `tiles × STAGEvsDENSITY[purpose][target stage]`,
+   recalculated for that lot's own tiles/purpose.
+4. Pollution (air/water/garbage), Power Consumed, Water Consumed, and
+   Building Value are recomputed from that new capacity using the
+   PIM-X-derived formulas (`rules.compute_derived_stats`), so the patched
+   lot is a fully consistent stat block, not a bare capacity/stage bump.
+   `Worth`, `Bulldoze Cost`, `Construction Time`, and `MaxFireStage` are
+   geometry-only (depend on Occupant Size, which is unchanged) and are left
+   untouched, along with every other property.
+
+The `STAGEvsDENSITY` ratios themselves were independently confirmed current
+for CAM 2.5+ (the version in active use, requiring game version 1.1.641):
+the official CAM 2.5 manual states the growth-stage-vs-density values are
+"the same as CAM 1.0 with exception to the Agricultural stages" — so no
+update to the table was needed. The same manual's own "IRM Support" section
+also independently confirms this tool's IRM zone convention and property
+(`LotConfigPropertyZoneTypes`, values `0x08`=Medium/`0x09`=High Industrial)
+are exactly correct.
 
 ## Error handling
 
 - Per-file parse failures (unrecognized compression/format) are caught,
   logged with the file path, and skipped — never abort the whole scan.
-- IRM override safety check (above) prevents silently-wrong overrides.
-- New-ID collisions for CAM siblings are checked against the full scan set
-  plus the in-progress patch; perturb and retry on collision.
+- Override safety check (above) applies to both IRM and CAM fixes and
+  prevents silently-wrong overrides; a failed check skips that finding
+  rather than writing a mismatched patch.
 - Re-running `scan` after installing new mods only reasons about
   new/changed content hashes.
 
