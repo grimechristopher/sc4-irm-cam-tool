@@ -184,6 +184,35 @@ def test_scan_folder_unresolved_correlation_flagged_bundle(tmp_path):
     assert records[0].building_file is None
 
 
+def test_scan_folder_correlates_self_contained_files_immediately(tmp_path):
+    # gascooker:industrial-compilation-shaped scenario: many unrelated
+    # buildings pooled in one folder (simulated here by copying two
+    # unrelated self-contained files into the same folder, each already
+    # pairing its own Building with its own LotConfig inside one file).
+    # Neither building's name is a substring of the other lot's name, so
+    # the OLD folder-wide name-matching fallback would correctly refuse to
+    # guess -- the same-file check must resolve both without ever needing
+    # that fallback.
+    folder = tmp_path / "gascooker.industrial-compilation.sc4pac"
+    folder.mkdir()
+    (folder / "flour_power_baker.SC4Lot").write_bytes(
+        (FIXTURES / "gascooker_flour_power_baker.sc4lot").read_bytes()
+    )
+    (folder / "crankys_shaft_factory.SC4Lot").write_bytes(
+        (FIXTURES / "gascooker_crankys_shaft_factory.sc4lot").read_bytes()
+    )
+
+    records = scan_folder(folder)
+    assert len(records) == 2
+    for r in records:
+        assert r.multi_lot_bundle is False, "same-file pairing must never be ambiguous"
+        assert r.purpose is not None
+        assert r.building_file == r.lot_config_file, "each record's building must come from its own file"
+
+    purposes = {r.purpose for r in records}
+    assert len(purposes) >= 1  # both are I-M purpose industrial lots in this real data
+
+
 def _malformed_recognized_exemplar_dbpf() -> bytes:
     # Payload starts with a recognized text-exemplar magic (so read_exemplar
     # commits to parse_text) but contains a garbage property line with no

@@ -2,14 +2,18 @@
 LotRecord per LotConfigurations exemplar found within it, each correlated to
 its own Building exemplar.
 
-Correlation: if a folder has zero or one Building exemplar, every LotConfig
-correlates to it trivially (there's only one possible answer). If a folder
-has more than one Building, each LotConfig is matched to whichever Building's
-Exemplar Name is the longest substring of the LotConfig's own Exemplar Name
-(verified against real mattb325 packages, which name lot files after the
-building they use). No confident match -- or a tie between equally-long
-matches -- means `multi_lot_bundle=True` and no correlated Building, rather
-than guessing.
+Correlation, in priority order: (1) if the LotConfig's own file also
+contains exactly one Building exemplar, pair them immediately -- this
+resolves self-contained single-file packages (a common convention: one
+DBPF file holding exactly one Building + one LotConfig together) regardless
+of how many other, unrelated buildings exist elsewhere in the folder.
+(2) Otherwise, if the whole folder has zero or one Building exemplar, every
+LotConfig correlates to it trivially. (3) Otherwise, each LotConfig is
+matched to whichever Building's Exemplar Name is the longest substring of
+the LotConfig's own Exemplar Name (verified against real mattb325 packages,
+which name lot files after the building they use). No confident match --
+or a tie between equally-long matches -- means `multi_lot_bundle=True` and
+no correlated Building, rather than guessing.
 """
 from __future__ import annotations
 
@@ -139,6 +143,9 @@ def _collect(folder: Path) -> tuple[list[_BuildingCandidate], list[_LotConfigCan
 def _correlate_building(
     lot_config: _LotConfigCandidate, buildings: list[_BuildingCandidate]
 ) -> _BuildingCandidate | None:
+    same_file = [b for b in buildings if b.file == lot_config.file]
+    if len(same_file) == 1:
+        return same_file[0]
     if len(buildings) <= 1:
         return buildings[0] if buildings else None
     if lot_config.name is None:
