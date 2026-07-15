@@ -3,6 +3,33 @@ from pathlib import Path
 from plugin_scanner.state import StateStore, LotFinding
 
 
+def test_upsert_refreshes_purpose_type_when_content_fingerprint_changes(tmp_path):
+    # Real bug found via production data: purpose_type is raw fact-data
+    # about a lot (like current_stage/current_capacity/current_zone_types,
+    # all of which DO refresh unconditionally) -- when a lot's correlation
+    # newly resolves (purpose goes from unknown to known), purpose_type
+    # must reflect that on the very next scan, regardless of whether
+    # content_fingerprint also changed.
+    store = StateStore(tmp_path / "state.sqlite")
+    store.upsert(LotFinding(
+        lot_tgi="t1", content_fingerprint="fp1", file_path="/a",
+        package_name=None, lot_name=None, purpose_type=None, tiles=25,
+        current_stage=3, current_capacity=None, current_zone_types="9",
+        irm_status="not_applicable", cam_status="not_applicable", proposed_fix=None,
+    ))
+    assert store._query("lot_tgi = 't1'")[0].purpose_type is None
+
+    store.upsert(LotFinding(
+        lot_tgi="t1", content_fingerprint="fp2", file_path="/a",
+        package_name=None, lot_name=None, purpose_type="I-D", tiles=25,
+        current_stage=3, current_capacity=518, current_zone_types="9",
+        irm_status="violation", cam_status="ok", proposed_fix='{"zone_types": [8]}',
+    ))
+    row = store._query("lot_tgi = 't1'")[0]
+    assert row.purpose_type == "I-D", "purpose_type must refresh just like current_stage/current_capacity do"
+    assert row.irm_status == "violation"
+
+
 def test_multi_lot_bundle_round_trips_through_db(tmp_path):
     store = StateStore(tmp_path / "state.sqlite")
     finding = LotFinding(

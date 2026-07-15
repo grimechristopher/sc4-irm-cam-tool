@@ -170,6 +170,8 @@ class StateStore:
                 content_fingerprint = excluded.content_fingerprint,
                 file_path = excluded.file_path,
                 package_name = excluded.package_name,
+                lot_name = excluded.lot_name,
+                purpose_type = excluded.purpose_type,
                 tiles = excluded.tiles,
                 current_stage = excluded.current_stage,
                 current_capacity = excluded.current_capacity,
