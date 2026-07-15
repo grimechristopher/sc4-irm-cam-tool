@@ -2,7 +2,13 @@ from pathlib import Path
 
 import pytest
 
-from plugin_scanner.constants import PROP_CAPACITY_SATISFIED, PROP_PURPOSE
+from plugin_scanner.constants import (
+    PROP_CAPACITY_SATISFIED,
+    PROP_EXEMPLAR_NAME,
+    PROP_OCCUPANT_SIZE,
+    PROP_PURPOSE,
+    PROP_ZONE_TYPES,
+)
 from plugin_scanner.dbpf.container import EXEMPLAR_TYPE, read_index, write_dbpf
 from plugin_scanner.dbpf.entry_reader import read_exemplar
 from plugin_scanner.dbpf.exemplar import Property, serialize_text
@@ -210,7 +216,70 @@ def test_scan_folder_correlates_self_contained_files_immediately(tmp_path):
         assert r.building_file == r.lot_config_file, "each record's building must come from its own file"
 
     purposes = {r.purpose for r in records}
-    assert len(purposes) >= 1  # both are I-M purpose industrial lots in this real data
+    assert purposes == {"I-M"}  # both real fixtures resolve to I-M industrial lots
+
+
+def _building_exemplar_payload(name: str, capacity: int) -> bytes:
+    props = {
+        PROP_EXEMPLAR_NAME: Property(
+            id=PROP_EXEMPLAR_NAME, name="Exemplar Name", type="String", values=[name], is_array=False,
+        ),
+        PROP_PURPOSE: Property(id=PROP_PURPOSE, name="Purpose", type="Uint8", values=[8], is_array=False),
+        PROP_CAPACITY_SATISFIED: Property(
+            id=PROP_CAPACITY_SATISFIED, name="Capacity Satisfied", type="Uint32",
+            values=[0x00004400, capacity], is_array=True,
+        ),
+        PROP_OCCUPANT_SIZE: Property(
+            id=PROP_OCCUPANT_SIZE, name="OccupantSize", type="Float32",
+            values=[16.0, 16.0, 16.0], is_array=True,
+        ),
+    }
+    return serialize_text(props)
+
+
+def _lotconfig_exemplar_payload(name: str) -> bytes:
+    props = {
+        PROP_EXEMPLAR_NAME: Property(
+            id=PROP_EXEMPLAR_NAME, name="Exemplar Name", type="String", values=[name], is_array=False,
+        ),
+        PROP_ZONE_TYPES: Property(
+            id=PROP_ZONE_TYPES, name="LotConfigPropertyZoneTypes", type="Uint8",
+            values=[8], is_array=True,
+        ),
+    }
+    return serialize_text(props)
+
+
+def test_scan_folder_same_file_trust_withdrawn_on_conflicting_name_match(tmp_path):
+    # Adversarial scenario found in code review: a file can bundle an
+    # unrelated Building + LotConfig together by coincidence. Here "Foo" is
+    # bundled in the same file as "Bar_LotConfig", but a DIFFERENT file has
+    # a Building literally named "Bar" -- an unambiguous substring match
+    # inside "Bar_LotConfig". The same-file check must NOT confidently
+    # return "Foo" just because it happens to share a file -- the
+    # conflicting, stronger name match elsewhere means correlation must
+    # refuse to guess.
+    folder = tmp_path / "adversarial.sc4pac"
+    folder.mkdir()
+
+    bundled_file = write_dbpf([
+        (EXEMPLAR_TYPE, 0, 1, _building_exemplar_payload("Foo", capacity=100)),
+        (EXEMPLAR_TYPE, 0, 2, _lotconfig_exemplar_payload("Bar_LotConfig")),
+    ])
+    (folder / "bundled.SC4Lot").write_bytes(bundled_file)
+
+    other_file = write_dbpf([
+        (EXEMPLAR_TYPE, 0, 3, _building_exemplar_payload("Bar", capacity=999)),
+    ])
+    (folder / "bar_building.SC4Desc").write_bytes(other_file)
+
+    records = scan_folder(folder)
+    assert len(records) == 1
+    r = records[0]
+    assert r.multi_lot_bundle is True, "conflicting name match must withdraw same-file trust"
+    assert r.purpose is None
+    assert r.building_file is None
+    assert r.capacity is None
 
 
 def _malformed_recognized_exemplar_dbpf() -> bytes:

@@ -6,14 +6,21 @@ Correlation, in priority order: (1) if the LotConfig's own file also
 contains exactly one Building exemplar, pair them immediately -- this
 resolves self-contained single-file packages (a common convention: one
 DBPF file holding exactly one Building + one LotConfig together) regardless
-of how many other, unrelated buildings exist elsewhere in the folder.
-(2) Otherwise, if the whole folder has zero or one Building exemplar, every
-LotConfig correlates to it trivially. (3) Otherwise, each LotConfig is
-matched to whichever Building's Exemplar Name is the longest substring of
-the LotConfig's own Exemplar Name (verified against real mattb325 packages,
-which name lot files after the building they use). No confident match --
-or a tie between equally-long matches -- means `multi_lot_bundle=True` and
-no correlated Building, rather than guessing.
+of how many other, unrelated buildings elsewhere in the folder. However,
+this same-file trust is withdrawn -- falling through to
+`multi_lot_bundle=True`, unresolved -- if some OTHER Building in the folder
+has an unambiguous, equal-or-better Exemplar Name match against the
+LotConfig's own name that disagrees with the same-file candidate; a
+same-file pairing can itself be an unrelated Building+LotConfig bundled
+together by coincidence, and a stronger conflicting name match is a real
+signal that the same-file guess is wrong. (2) Otherwise, if the whole
+folder has zero or one Building exemplar, every LotConfig correlates to it
+trivially. (3) Otherwise, each LotConfig is matched to whichever Building's
+Exemplar Name is the longest substring of the LotConfig's own Exemplar Name
+(verified against real mattb325 packages, which name lot files after the
+building they use). No confident match -- or a tie between equally-long
+matches -- means `multi_lot_bundle=True` and no correlated Building, rather
+than guessing.
 """
 from __future__ import annotations
 
@@ -143,19 +150,33 @@ def _collect(folder: Path) -> tuple[list[_BuildingCandidate], list[_LotConfigCan
 def _correlate_building(
     lot_config: _LotConfigCandidate, buildings: list[_BuildingCandidate]
 ) -> _BuildingCandidate | None:
+    # Checked first: an unambiguous same-file pairing is the strongest signal
+    # available, but only trust it if it doesn't conflict with a stronger
+    # name match found elsewhere (see best_name_match below).
     same_file = [b for b in buildings if b.file == lot_config.file]
+
+    # Computed regardless of same_file, as a cross-check: if some OTHER
+    # building has an unambiguous, better name match that disagrees with
+    # same-file co-location, that's a genuine signal conflict -- refuse to
+    # guess rather than silently trust whichever check happened to run.
+    best_name_match = None
+    if lot_config.name is not None:
+        name_matches = [b for b in buildings if b.name and b.name in lot_config.name]
+        if name_matches:
+            best_len = max(len(b.name) for b in name_matches)
+            best = [b for b in name_matches if len(b.name) == best_len]
+            best_name_match = best[0] if len(best) == 1 else None
+
     if len(same_file) == 1:
-        return same_file[0]
+        candidate = same_file[0]
+        if best_name_match is not None and best_name_match is not candidate:
+            return None
+        return candidate
+
     if len(buildings) <= 1:
         return buildings[0] if buildings else None
-    if lot_config.name is None:
-        return None
-    matches = [b for b in buildings if b.name and b.name in lot_config.name]
-    if not matches:
-        return None
-    best_len = max(len(b.name) for b in matches)
-    best = [b for b in matches if len(b.name) == best_len]
-    return best[0] if len(best) == 1 else None
+
+    return best_name_match
 
 
 def scan_folder(folder: Path) -> list[LotRecord]:
