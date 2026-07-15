@@ -21,7 +21,7 @@ every command below actually needs to work as shown:
 ```bash
 PYTHONPATH=src python3 -m plugin_scanner.cli scan --plugins "/path/to/Plugins" --db state.sqlite --lock "/path/to/sc4pac-plugins-lock.json"
 PYTHONPATH=src python3 -m plugin_scanner.cli report --db state.sqlite
-PYTHONPATH=src python3 -m plugin_scanner.cli decide --db state.sqlite <content_hash> approved
+PYTHONPATH=src python3 -m plugin_scanner.cli decide --db state.sqlite <lot_tgi> approved
 PYTHONPATH=src python3 -m plugin_scanner.cli apply --db state.sqlite --out "/path/to/Plugins/901-auto-cam-irm/irm-cam-compat.dat"
 ```
 
@@ -33,18 +33,26 @@ won't be labeled with sc4pac package names. If the lock file can't be
 loaded, `scan` prints a warning and proceeds without package-name
 enrichment rather than failing.
 
-Re-running `scan` only reasons about new or changed lots (tracked by content
-hash in the SQLite state file), so it's safe and fast to re-run after
-installing new mods. Findings that have already been decided (`approved` or
-`rejected`) drop out of `report`'s pending list, even after a re-scan.
+Each lot is identified by its own TGI (Type/Group/Instance — the LotConfig
+exemplar's real, stable address, the same identifier the game itself uses)
+rather than a hash of its diagnosed content. Re-running `scan` only
+re-reasons about a lot when its diagnosed content has actually changed since
+last scan (e.g. a mod update), so it's safe and fast to re-run after
+installing new mods. A lot whose content changes has its decision reset to
+`pending` — a prior approval/rejection no longer applies to different
+content. Findings that have already been decided (`approved` or `rejected`)
+drop out of `report`'s pending list, even after a re-scan, as long as their
+content hasn't changed.
 
 `apply` writes a patch file even when there are no approved findings (an
-empty, no-op `.dat`), printing a warning to stderr rather than failing.
+empty, no-op `.dat`), printing a warning to stderr rather than failing. It
+also writes a JSON manifest alongside the `.dat` listing every finding that
+was actually written, keyed by `lot_tgi`.
 
 All four subcommands exit with a clear, specific error on stderr (rather
 than a stack trace) for common mistakes: a `--db` that doesn't exist yet
 for `report`/`decide`/`apply`, a `--plugins` path that doesn't exist, or an
-unknown content hash passed to `decide`. These are checked directly by the
+unknown TGI passed to `decide`. These are checked directly by the
 subcommand. A missing parent directory for `--out`/`--db` is instead caught
 by a generic exception handler around command dispatch in `main()` (not a
 subcommand-specific pre-flight check), but the user-facing result is the
