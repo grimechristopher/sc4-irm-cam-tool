@@ -3,19 +3,19 @@ LotRecord per LotConfigurations exemplar found within it, each correlated to
 its own Building exemplar.
 
 Correlation, in priority order: (1) if the LotConfig's own file also
-contains exactly one Building exemplar, pair them immediately -- this
-resolves self-contained single-file packages (a common convention: one
-DBPF file holding exactly one Building + one LotConfig together) regardless
-of how many other, unrelated buildings elsewhere in the folder. However,
-this same-file trust is withdrawn -- falling through to
-`multi_lot_bundle=True`, unresolved -- if some OTHER Building in the folder
-has an unambiguous, equal-or-better Exemplar Name match against the
-LotConfig's own name that disagrees with the same-file candidate; a
-same-file pairing can itself be an unrelated Building+LotConfig bundled
-together by coincidence, and a stronger conflicting name match is a real
-signal that the same-file guess is wrong. (2) Otherwise, if the whole
-folder has zero or one Building exemplar, every LotConfig correlates to it
-trivially. (3) Otherwise, each LotConfig is matched to whichever Building's
+contains exactly one Building exemplar, pair them immediately and trust it
+unconditionally -- this resolves self-contained single-file packages (a
+common convention: one DBPF file holding exactly one Building + one
+LotConfig together) regardless of how many other, unrelated buildings
+exist elsewhere in the folder, and regardless of whether some other
+Building elsewhere happens to have a stronger Exemplar Name match (a real,
+common pattern: a CAM-suffixed same-file Building name that doesn't
+substring-match its own LotConfig, alongside a plainly-named sibling-stage
+Building elsewhere that coincidentally does -- confirmed by real-world
+testing, see `_correlate_building`'s own comment for the full history).
+(2) Otherwise, if the whole folder has zero or one Building exemplar, every
+LotConfig correlates to it trivially. (3) Otherwise, each LotConfig is
+matched to whichever Building's
 Exemplar Name is the longest substring of the LotConfig's own Exemplar Name
 (verified against real mattb325 packages, which name lot files after the
 building they use). No confident match -- or a tie between equally-long
@@ -150,33 +150,33 @@ def _collect(folder: Path) -> tuple[list[_BuildingCandidate], list[_LotConfigCan
 def _correlate_building(
     lot_config: _LotConfigCandidate, buildings: list[_BuildingCandidate]
 ) -> _BuildingCandidate | None:
-    # Checked first: an unambiguous same-file pairing is the strongest signal
-    # available, but only trust it if it doesn't conflict with a stronger
-    # name match found elsewhere (see best_name_match below).
+    # Checked first, and trusted unconditionally: an unambiguous same-file
+    # pairing (the LotConfig's own file has exactly one Building) is the
+    # strongest signal available. An earlier version of this function
+    # withdrew that trust whenever a "stronger" name match existed
+    # elsewhere in the folder, to guard against a file bundling two
+    # genuinely unrelated things -- but real-world testing across ~1000
+    # packages found that scenario never occurs naturally, while a
+    # DIFFERENT, common convention (a CAM-suffixed same-file Building
+    # whose name doesn't substring-match its own LotConfig, alongside a
+    # plainly-named sibling-stage Building elsewhere that coincidentally
+    # does) triggered it repeatedly on legitimate pairs. Same-file
+    # co-location wins.
     same_file = [b for b in buildings if b.file == lot_config.file]
-
-    # Computed regardless of same_file, as a cross-check: if some OTHER
-    # building has an unambiguous, better name match that disagrees with
-    # same-file co-location, that's a genuine signal conflict -- refuse to
-    # guess rather than silently trust whichever check happened to run.
-    best_name_match = None
-    if lot_config.name is not None:
-        name_matches = [b for b in buildings if b.name and b.name in lot_config.name]
-        if name_matches:
-            best_len = max(len(b.name) for b in name_matches)
-            best = [b for b in name_matches if len(b.name) == best_len]
-            best_name_match = best[0] if len(best) == 1 else None
-
     if len(same_file) == 1:
-        candidate = same_file[0]
-        if best_name_match is not None and best_name_match is not candidate:
-            return None
-        return candidate
+        return same_file[0]
 
     if len(buildings) <= 1:
         return buildings[0] if buildings else None
 
-    return best_name_match
+    if lot_config.name is None:
+        return None
+    matches = [b for b in buildings if b.name and b.name in lot_config.name]
+    if not matches:
+        return None
+    best_len = max(len(b.name) for b in matches)
+    best = [b for b in matches if len(b.name) == best_len]
+    return best[0] if len(best) == 1 else None
 
 
 def scan_folder(folder: Path) -> list[LotRecord]:

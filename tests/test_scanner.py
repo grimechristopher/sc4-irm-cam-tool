@@ -250,36 +250,42 @@ def _lotconfig_exemplar_payload(name: str) -> bytes:
     return serialize_text(props)
 
 
-def test_scan_folder_same_file_trust_withdrawn_on_conflicting_name_match(tmp_path):
-    # Adversarial scenario found in code review: a file can bundle an
-    # unrelated Building + LotConfig together by coincidence. Here "Foo" is
-    # bundled in the same file as "Bar_LotConfig", but a DIFFERENT file has
-    # a Building literally named "Bar" -- an unambiguous substring match
-    # inside "Bar_LotConfig". The same-file check must NOT confidently
-    # return "Foo" just because it happens to share a file -- the
-    # conflicting, stronger name match elsewhere means correlation must
-    # refuse to guess.
-    folder = tmp_path / "adversarial.sc4pac"
+def test_scan_folder_same_file_trust_wins_over_conflicting_name_match(tmp_path):
+    # Real pattern found across multiple packages (e.g. tag-one's "Tage
+    # Brickworks"): a CAM-folder file self-contains a Building+LotConfig
+    # pair where the Building has a "_CAM" suffix its own LotConfig's name
+    # doesn't ("Tage Brickworks_CAM" is not a substring of
+    # "ID$$7_6x6_Tage Brickworks") -- while a DIFFERENT file elsewhere (a
+    # sibling stage/variant, e.g. the BSC-folder version) happens to have a
+    # plainly-named Building that DOES substring-match. An earlier version
+    # of this code treated that as a conflict and refused to guess -- but
+    # in every real occurrence found (11 in one package alone), the
+    # self-contained pairing was the correct one and the "stronger" cross-
+    # file match was coincidental. Same-file pairing, when the file has
+    # exactly one Building, is trusted unconditionally.
+    folder = tmp_path / "cam_bsc_naming.sc4pac"
     folder.mkdir()
 
-    bundled_file = write_dbpf([
-        (EXEMPLAR_TYPE, 0, 1, _building_exemplar_payload("Foo", capacity=100)),
-        (EXEMPLAR_TYPE, 0, 2, _lotconfig_exemplar_payload("Bar_LotConfig")),
+    cam_file = write_dbpf([
+        (EXEMPLAR_TYPE, 0, 1, _building_exemplar_payload("Tage Brickworks_CAM", capacity=999)),
+        (EXEMPLAR_TYPE, 0, 2, _lotconfig_exemplar_payload("ID$$7_6x6_Tage Brickworks")),
     ])
-    (folder / "bundled.SC4Lot").write_bytes(bundled_file)
+    (folder / "cam.SC4Lot").write_bytes(cam_file)
 
-    other_file = write_dbpf([
-        (EXEMPLAR_TYPE, 0, 3, _building_exemplar_payload("Bar", capacity=999)),
+    bsc_file = write_dbpf([
+        (EXEMPLAR_TYPE, 0, 3, _building_exemplar_payload("Tage Brickworks", capacity=100)),
+        (EXEMPLAR_TYPE, 0, 4, _lotconfig_exemplar_payload("ID$$3_6x6_Tage Brickworks")),
     ])
-    (folder / "bar_building.SC4Desc").write_bytes(other_file)
+    (folder / "bsc.SC4Lot").write_bytes(bsc_file)
 
     records = scan_folder(folder)
-    assert len(records) == 1
-    r = records[0]
-    assert r.multi_lot_bundle is True, "conflicting name match must withdraw same-file trust"
-    assert r.purpose is None
-    assert r.building_file is None
-    assert r.capacity is None
+    assert len(records) == 2
+    cam_record = next(r for r in records if r.lot_config_instance == 2)
+    assert cam_record.multi_lot_bundle is False, "same-file pairing must win despite a coincidental cross-file name match"
+    assert cam_record.capacity == 999, "must use its OWN file's Building, not the cross-file coincidental match"
+    bsc_record = next(r for r in records if r.lot_config_instance == 4)
+    assert bsc_record.multi_lot_bundle is False
+    assert bsc_record.capacity == 100
 
 
 def _malformed_recognized_exemplar_dbpf() -> bytes:
