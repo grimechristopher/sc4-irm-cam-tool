@@ -38,9 +38,9 @@ def test_decide_and_apply_writes_patch_file(tmp_path, capsys):
 
     from plugin_scanner.state import StateStore
     store = StateStore(db_path)
-    content_hash = store.pending()[0].content_hash
+    lot_tgi = store.pending()[0].lot_tgi
 
-    main(["decide", "--db", str(db_path), content_hash, "approved"])
+    main(["decide", "--db", str(db_path), lot_tgi, "approved"])
     main(["apply", "--db", str(db_path), "--out", str(patch_path)])
 
     assert patch_path.exists()
@@ -74,7 +74,7 @@ def test_decide_on_unknown_hash_errors_clearly(tmp_path, capsys):
     with pytest.raises(SystemExit):
         main(["decide", "--db", str(db_path), "not-a-real-hash", "approved"])
     captured = capsys.readouterr()
-    assert "no finding with hash" in captured.err
+    assert "no finding with TGI" in captured.err
 
 
 def test_apply_reports_how_many_approved_findings_were_included(tmp_path, capsys):
@@ -86,9 +86,9 @@ def test_apply_reports_how_many_approved_findings_were_included(tmp_path, capsys
 
     from plugin_scanner.state import StateStore
     store = StateStore(db_path)
-    content_hash = store.pending()[0].content_hash
+    lot_tgi = store.pending()[0].lot_tgi
 
-    main(["decide", "--db", str(db_path), content_hash, "approved"])
+    main(["decide", "--db", str(db_path), lot_tgi, "approved"])
     main(["apply", "--db", str(db_path), "--out", str(patch_path)])
 
     captured = capsys.readouterr()
@@ -111,7 +111,7 @@ def test_apply_writes_json_manifest_alongside_patch(tmp_path):
     db_path = tmp_path / "state.sqlite"
     store = StateStore(db_path)
     store.upsert(LotFinding(
-        content_hash="h1", file_path="/pkg", package_name="test:pkg",
+        lot_tgi="h1", content_fingerprint="fp1", file_path="/pkg", package_name="test:pkg",
         lot_name=None, purpose_type="I-D", tiles=16, current_stage=1,
         current_capacity=20, current_zone_types="9", irm_status="violation",
         cam_status="not_applicable", proposed_fix='{"zone_types": [8]}',
@@ -130,7 +130,7 @@ def test_apply_writes_json_manifest_alongside_patch(tmp_path):
     manifest = json.loads(manifest_path.read_text())
     assert len(manifest["entries"]) == 1
     entry = manifest["entries"][0]
-    assert entry["content_hash"] == "h1"
+    assert entry["lot_tgi"] == "h1"
     assert entry["package_name"] == "test:pkg"
     assert entry["fix"] == {"zone_types": [8]}
     assert entry["lot_config_group"] == 0xA8FBD372
@@ -162,8 +162,8 @@ def test_apply_on_missing_out_parent_dir_errors_clearly(tmp_path, capsys):
 
     from plugin_scanner.state import StateStore
     store = StateStore(db_path)
-    content_hash = store.pending()[0].content_hash
-    main(["decide", "--db", str(db_path), content_hash, "approved"])
+    lot_tgi = store.pending()[0].lot_tgi
+    main(["decide", "--db", str(db_path), lot_tgi, "approved"])
 
     bad_out_path = tmp_path / "nonexistent-dir" / "out.dat"
     with pytest.raises(SystemExit):

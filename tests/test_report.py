@@ -5,7 +5,7 @@ from plugin_scanner.state import LotFinding
 def test_render_report_groups_by_package_and_shows_status():
     findings = [
         LotFinding(
-            content_hash="abc123", file_path="/x", package_name="mattb325:foo",
+            lot_tgi="abc123", content_fingerprint="fp", file_path="/x", package_name="mattb325:foo",
             lot_name="Foo", purpose_type="I-D", tiles=4, current_stage=1,
             current_capacity=20, current_zone_types="9", irm_status="violation",
             cam_status="not_applicable", proposed_fix='{"zone_types": [8]}',
@@ -26,7 +26,7 @@ def test_render_report_empty_findings():
 def test_render_report_warns_on_multi_lot_bundle():
     findings = [
         LotFinding(
-            content_hash="abc123", file_path="/x", package_name="mattb325:foo",
+            lot_tgi="abc123", content_fingerprint="fp", file_path="/x", package_name="mattb325:foo",
             lot_name="Foo", purpose_type="I-D", tiles=4, current_stage=1,
             current_capacity=20, current_zone_types="9", irm_status="violation",
             cam_status="not_applicable", proposed_fix='{"zone_types": [8]}',
@@ -41,7 +41,7 @@ def test_render_report_warns_on_multi_lot_bundle():
 def test_render_report_no_warning_when_not_multi_lot_bundle():
     findings = [
         LotFinding(
-            content_hash="abc123", file_path="/x", package_name="mattb325:foo",
+            lot_tgi="abc123", content_fingerprint="fp", file_path="/x", package_name="mattb325:foo",
             lot_name="Foo", purpose_type="I-D", tiles=4, current_stage=1,
             current_capacity=20, current_zone_types="9", irm_status="violation",
             cam_status="not_applicable", proposed_fix='{"zone_types": [8]}',

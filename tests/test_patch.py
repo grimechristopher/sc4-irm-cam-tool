@@ -18,7 +18,7 @@ BUILDING_GROUP, BUILDING_INSTANCE = 0x3EC1DB6A, 0x3D5E6009
 
 def _astra_zeneca_finding(**overrides):
     defaults = dict(
-        content_hash="abc123",
+        lot_tgi="abc123", content_fingerprint="fp",
         file_path=str(FIXTURE_LOT.parent),
         package_name="test:pkg", lot_name="Test", purpose_type="I-D",
         tiles=16, current_stage=1, current_capacity=20, current_zone_types="9",
@@ -67,7 +67,7 @@ def test_build_patch_preserves_all_properties_except_zone_types():
 
 def test_build_patch_skips_findings_without_zone_types_fix():
     finding = _astra_zeneca_finding(
-        content_hash="xyz", purpose_type="I-HT", current_stage=3, current_capacity=292,
+        lot_tgi="xyz", content_fingerprint="fp", purpose_type="I-HT", current_stage=3, current_capacity=292,
         irm_status="ok", cam_status="candidate", proposed_fix=None,
     )
     patch_bytes, skipped = build_patch([finding])
@@ -81,7 +81,7 @@ def test_build_patch_skips_findings_without_zone_types_fix():
 
 def test_build_patch_applies_cam_growth_stage_fix_to_both_exemplars():
     finding = _astra_zeneca_finding(
-        content_hash="cam1", purpose_type="I-HT", current_stage=3, current_capacity=292,
+        lot_tgi="cam1", content_fingerprint="fp", purpose_type="I-HT", current_stage=3, current_capacity=292,
         irm_status="ok", cam_status="candidate", proposed_fix='{"growth_stage": 4}',
     )
 
@@ -110,7 +110,7 @@ def test_build_patch_applies_cam_growth_stage_fix_to_both_exemplars():
 
 def test_build_patch_combined_zone_types_and_growth_stage_fix_no_duplicate_tgi():
     finding = _astra_zeneca_finding(
-        content_hash="combo1", current_stage=1, current_capacity=20,
+        lot_tgi="combo1", content_fingerprint="fp", current_stage=1, current_capacity=20,
         irm_status="violation", cam_status="candidate",
         proposed_fix='{"zone_types": [8], "growth_stage": 3}',
     )
@@ -127,7 +127,7 @@ def test_build_patch_combined_zone_types_and_growth_stage_fix_no_duplicate_tgi()
 
 
 def test_build_patch_skips_multi_lot_bundle_findings_even_if_approved():
-    finding = _astra_zeneca_finding(content_hash="bundle1", multi_lot_bundle=1)
+    finding = _astra_zeneca_finding(lot_tgi="bundle1", content_fingerprint="fp", multi_lot_bundle=1)
     patch_bytes, _skipped = build_patch([finding])
     assert read_index(patch_bytes) == [], "must not act on a multi_lot_bundle finding even when approved"
 
@@ -137,7 +137,7 @@ def test_build_patch_growth_stage_fix_is_atomic_across_both_exemplars():
     # given file) -- the Building half fails, so the LotConfigurations half
     # of the growth_stage fix must not be written either.
     finding = _astra_zeneca_finding(
-        content_hash="atomic1", purpose_type="I-HT", current_stage=3, current_capacity=292,
+        lot_tgi="atomic1", content_fingerprint="fp", purpose_type="I-HT", current_stage=3, current_capacity=292,
         irm_status="ok", cam_status="candidate", proposed_fix='{"growth_stage": 4}',
         building_file=str(FIXTURE_LOT),  # points at a file with no Building exemplar in it
         building_group=0xDEAD, building_instance=0xBEEF,
@@ -150,7 +150,7 @@ def test_build_patch_growth_stage_fix_is_atomic_across_both_exemplars():
 
 def test_build_patch_combined_fix_falls_back_to_zone_types_when_building_missing():
     finding = _astra_zeneca_finding(
-        content_hash="combofallback1", current_stage=1, current_capacity=20,
+        lot_tgi="combofallback1", content_fingerprint="fp", current_stage=1, current_capacity=20,
         irm_status="violation", cam_status="candidate",
         proposed_fix='{"zone_types": [8], "growth_stage": 4}',
         building_file=str(FIXTURE_LOT),
@@ -170,20 +170,20 @@ def test_build_patch_combined_fix_falls_back_to_zone_types_when_building_missing
 
 
 def test_build_patch_reports_skipped_findings_that_produced_no_entries():
-    finding = _astra_zeneca_finding(content_hash="skip1", multi_lot_bundle=1)
+    finding = _astra_zeneca_finding(lot_tgi="skip1", content_fingerprint="fp", multi_lot_bundle=1)
     patch_bytes, skipped = build_patch([finding])
     assert read_index(patch_bytes) == []
     assert skipped == ["skip1"]
 
 
 def test_build_patch_does_not_report_unapproved_findings_as_skipped():
-    finding = _astra_zeneca_finding(content_hash="notattempted1", decision="pending", package_name=None, lot_name=None)
+    finding = _astra_zeneca_finding(lot_tgi="notattempted1", content_fingerprint="fp", decision="pending", package_name=None, lot_name=None)
     patch_bytes, skipped = build_patch([finding])
     assert skipped == []
 
 
 def test_build_patch_successful_finding_not_in_skipped_list():
-    finding = _astra_zeneca_finding(content_hash="success1")
+    finding = _astra_zeneca_finding(lot_tgi="success1", content_fingerprint="fp")
     patch_bytes, skipped = build_patch([finding])
     assert len(read_index(patch_bytes)) == 1
     assert skipped == []
@@ -212,9 +212,9 @@ def test_build_patch_two_siblings_sharing_one_building_get_exactly_one_building_
     from plugin_scanner.rules import natural_stage, cam_target_stage
     target_stage = cam_target_stage(natural_stage("I-M", 25, small.capacity))
 
-    def _finding_for(record, content_hash):
+    def _finding_for(record, lot_tgi):
         return LotFinding(
-            content_hash=content_hash, file_path=str(folder), package_name="test:pkg",
+            lot_tgi=lot_tgi, content_fingerprint="fp", file_path=str(folder), package_name="test:pkg",
             lot_name=None, purpose_type=record.purpose, tiles=record.tiles,
             current_stage=record.growth_stage, current_capacity=record.capacity,
             current_zone_types="9", irm_status="ok", cam_status="candidate",

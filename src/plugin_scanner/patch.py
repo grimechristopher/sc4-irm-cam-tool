@@ -221,21 +221,21 @@ def _building_key(finding: LotFinding) -> tuple:
 
 def build_patch(findings: list[LotFinding]) -> tuple[bytes, list[str]]:
     entries: list[tuple[int, int, int, bytes]] = []
-    skipped_content_hashes: list[str] = []
+    skipped_lot_tgis: list[str] = []
 
     eligible: list[tuple[LotFinding, dict]] = []
     for finding in findings:
         if finding.decision != "approved":
             continue
         if not finding.proposed_fix:
-            skipped_content_hashes.append(finding.content_hash)
+            skipped_lot_tgis.append(finding.lot_tgi)
             continue
         if finding.multi_lot_bundle:
-            skipped_content_hashes.append(finding.content_hash)
+            skipped_lot_tgis.append(finding.lot_tgi)
             continue
         fix = json.loads(finding.proposed_fix)
         if "zone_types" not in fix and "growth_stage" not in fix:
-            skipped_content_hashes.append(finding.content_hash)
+            skipped_lot_tgis.append(finding.lot_tgi)
             continue
         eligible.append((finding, fix))
 
@@ -284,9 +284,9 @@ def build_patch(findings: list[LotFinding]) -> tuple[bytes, list[str]]:
                     building_key_written.add(key)
 
         if len(entries) == entries_before:
-            skipped_content_hashes.append(finding.content_hash)
+            skipped_lot_tgis.append(finding.lot_tgi)
 
     for key in building_key_written:
         entries.append(building_entry_by_key[key])
 
-    return write_dbpf(entries), skipped_content_hashes
+    return write_dbpf(entries), skipped_lot_tgis

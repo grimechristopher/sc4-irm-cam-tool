@@ -16,7 +16,7 @@ def render_report(findings: list[LotFinding]) -> str:
     for package_name, rows in sorted(by_package.items()):
         lines.append(f"# {package_name}")
         for f in rows:
-            lines.append(f"  hash: {f.content_hash}")
+            lines.append(f"  tgi: {f.lot_tgi}")
             lines.append(f"  purpose: {f.purpose_type}  stage: {f.current_stage}  "
                          f"capacity: {f.current_capacity}  zone_types: {f.current_zone_types}")
             lines.append(f"  IRM: {f.irm_status}   CAM: {f.cam_status}")

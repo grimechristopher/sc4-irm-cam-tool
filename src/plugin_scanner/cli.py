@@ -55,10 +55,10 @@ def _cmd_report(args):
 
 def _cmd_decide(args):
     store = StateStore(_require_existing_db(args.db))
-    if not store.decide(args.content_hash, args.decision):
+    if not store.decide(args.lot_tgi, args.decision):
         print(
-            f"error: no finding with hash {args.content_hash!r} found "
-            "(check the hash from `report` output)",
+            f"error: no finding with TGI {args.lot_tgi!r} found "
+            "(check the TGI from `report` output)",
             file=sys.stderr,
         )
         sys.exit(1)
@@ -76,24 +76,24 @@ def _cmd_apply(args):
     out_path = Path(args.out)
     out_path.write_bytes(patch_bytes)
     attempted = len(approved)
-    written_findings = [f for f in approved if f.content_hash not in skipped]
+    written_findings = [f for f in approved if f.lot_tgi not in skipped]
     written = len(written_findings)
     print(f"Wrote {out_path} ({written} of {attempted} approved findings included)")
     if skipped:
         print(
             f"warning: {len(skipped)} approved finding(s) could not be written "
             "(exemplar not found, safety check failed, or multi-lot-bundle) -- "
-            "their content hashes:",
+            "their TGIs:",
             file=sys.stderr,
         )
-        for content_hash in skipped:
-            print(f"  {content_hash}", file=sys.stderr)
+        for lot_tgi in skipped:
+            print(f"  {lot_tgi}", file=sys.stderr)
 
     manifest_path = out_path.parent / f"{out_path.stem}.manifest.json"
     manifest = {
         "entries": [
             {
-                "content_hash": f.content_hash,
+                "lot_tgi": f.lot_tgi,
                 "package_name": f.package_name,
                 "file_path": f.file_path,
                 "purpose_type": f.purpose_type,
@@ -147,13 +147,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_report.set_defaults(func=_cmd_report)
 
     p_decide = sub.add_parser(
-        "decide", help="Approve or reject a single finding by its content hash"
+        "decide", help="Approve or reject a single finding by its lot TGI"
     )
     p_decide.add_argument(
         "--db", required=True, help="Path to an existing state database (from `scan`)"
     )
     p_decide.add_argument(
-        "content_hash", help="Content hash of the finding, as shown in `report` output"
+        "lot_tgi", help="TGI of the finding, as shown in `report` output"
     )
     p_decide.add_argument(
         "decision", choices=["approved", "rejected"], help="Decision to record for this finding"
