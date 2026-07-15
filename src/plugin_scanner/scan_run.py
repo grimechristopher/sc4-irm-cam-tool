@@ -18,6 +18,17 @@ from .state import LotFinding, StateStore, lot_tgi_for
 
 _VANILLA_MAX_INDUSTRIAL_STAGE = 3
 
+# Packages that ARE the IRM mod's own content, not third-party lots that
+# need preparing for IRM -- never evaluated for IRM/CAM fixes, regardless
+# of what the normal rules would otherwise find. Confirmed by hand as IRM's
+# own packages (memo:industrial-revolution-mod's core .dat and both
+# t-wrecks addon-set packages), not an assumption.
+_IRM_OWN_PACKAGES = {
+    "memo:industrial-revolution-mod",
+    "t-wrecks:industrial-revolution-mod-addon-set-i-d",
+    "t-wrecks:industrial-revolution-mod-addon-set-i-m",
+}
+
 
 def _content_fingerprint(record: LotRecord) -> str:
     """Detects when a known TGI's diagnosed content has changed since last
@@ -116,8 +127,11 @@ def run_scan(plugins_root: Path, store: StateStore, package_index: PackageIndex 
         if not records:
             continue
 
-        evaluations = _evaluate_folder(records)
         package_name = package_index.package_for_path(str(folder)) if package_index else None
+        if package_name in _IRM_OWN_PACKAGES:
+            evaluations = [("not_applicable", "not_applicable", None) for _ in records]
+        else:
+            evaluations = _evaluate_folder(records)
 
         for record, (irm_status, cam_status, proposed_fix) in zip(records, evaluations):
             lot_tgi = lot_tgi_for(record.lot_config_group, record.lot_config_instance)

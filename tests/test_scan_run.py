@@ -16,6 +16,40 @@ def _make_plugins_folder(tmp_path):
     return plugins.parent
 
 
+def test_run_scan_never_evaluates_irms_own_packages(tmp_path):
+    # memo:industrial-revolution-mod and the t-wrecks IRM addon-set packages
+    # ARE IRM's own content, not third-party lots that need preparing for
+    # IRM -- they must always come back not_applicable/no fix, regardless
+    # of what the normal zone/stage rules would otherwise find. Reuses the
+    # astra_zeneca fixture (correctly zoned, I-HT/{9} -- so under normal
+    # rules it would be irm_status="ok", cam_status="candidate" since it's
+    # still capped at the vanilla stage ceiling) purely as a stand-in lot,
+    # labeled as if it lived inside memo:industrial-revolution-mod, to
+    # prove the exclusion suppresses even a real CAM candidate. The
+    # exclusion check itself is a plain set-membership test performed
+    # BEFORE _evaluate_folder is ever called (see run_scan), so it can't
+    # distinguish an excluded violation from an excluded candidate --
+    # this fixture proves the candidate case; the violation case was
+    # independently verified during code review with a synthetic record.
+    from plugin_scanner.sc4pac_meta import PackageIndex
+
+    plugins_root = _make_plugins_folder(tmp_path)
+    store = StateStore(tmp_path / "state.sqlite")
+    package_index = PackageIndex({
+        "400-industrial/mattb325.astra-zeneca-laboratory.standard.1.0.0.sc4pac": "memo:industrial-revolution-mod",
+    })
+
+    run_scan(plugins_root, store, package_index)
+
+    pending = store.pending()
+    assert len(pending) == 1
+    finding = pending[0]
+    assert finding.package_name == "memo:industrial-revolution-mod"
+    assert finding.irm_status == "not_applicable"
+    assert finding.cam_status == "not_applicable"
+    assert finding.proposed_fix is None
+
+
 def test_run_scan_populates_pending_findings(tmp_path):
     plugins_root = _make_plugins_folder(tmp_path)
     db_path = tmp_path / "state.sqlite"
