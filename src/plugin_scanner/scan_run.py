@@ -23,9 +23,17 @@ def _content_fingerprint(record: LotRecord) -> str:
     """Detects when a known TGI's diagnosed content has changed since last
     scan (see state.py's `upsert`, which compares this against what's
     stored to decide whether to reset a lot's decision/diagnosis). No
-    longer the identity itself -- that's `lot_tgi` now. Deliberately
-    excludes `tiles`: a footprint-only variant sharing a Building with a
-    sibling shouldn't look like "changed content" on its own.
+    longer the identity itself -- that's `lot_tgi` now.
+
+    Deliberately excludes `tiles`. Known limitation: `_evaluate_folder`'s
+    CAM fix for a record can depend on a same-Building sibling's `tiles`
+    (`bumped_reference_tiles`), so a footprint-only change -- this record's
+    own, or a sibling's -- won't register as "changed" here and won't reset
+    an existing decision, even though it could change the correct target
+    stage. `tiles` itself is still refreshed unconditionally on every scan
+    (state.py's `upsert` always writes it), so the *displayed* value stays
+    current; only the decision-reset trigger is unaffected by a
+    tiles-only change.
     """
     payload = json.dumps(
         {

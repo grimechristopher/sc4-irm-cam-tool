@@ -153,11 +153,12 @@ class StateStore:
         """Insert a new TGI, or refresh an existing one's location/physical
         fields. Reasoning fields (irm_status/cam_status/proposed_fix) and
         `decision` are only replaced when `content_fingerprint` differs from
-        what's on record -- callers pass None for the reasoning fields on an
-        unchanged-fingerprint re-scan (they never re-reason about a lot
-        whose content hasn't changed), and that must not erase a prior
-        decision or diagnosis. `decision` is reset to 'pending' exactly when
-        the fingerprint changes (old approval/rejection no longer applies to
+        what's on record -- this lets a caller always pass its current, real
+        diagnosis on every scan (it doesn't need its own "did this change"
+        branching) and trust this method to apply it only when the
+        fingerprint actually changed, preserving a prior decision/diagnosis
+        otherwise. `decision` is reset to 'pending' exactly when the
+        fingerprint changes (old approval/rejection no longer applies to
         content that's since changed).
         """
         placeholders = ", ".join(f":{c}" for c in _COLUMNS)
@@ -182,12 +183,12 @@ class StateStore:
                 building_instance = excluded.building_instance,
                 -- irm_status/cam_status/proposed_fix/decision are only
                 -- replaced when the content_fingerprint actually changed.
-                -- On an unchanged-fingerprint re-scan, the caller passes
-                -- None for the reasoning fields (it never re-reasons about
-                -- an already-seen, unchanged lot) -- those None values must
-                -- NOT clobber the prior reasoning/decision, so we keep the
-                -- existing row's values in that case instead of blindly
-                -- taking `excluded.*`.
+                -- The caller always passes its real, current diagnosis
+                -- (never None) on every scan -- this CASE is what decides
+                -- whether to apply it or keep the existing row's values,
+                -- so an unchanged-fingerprint re-scan can't clobber a
+                -- prior decision/diagnosis even though the caller didn't
+                -- special-case anything on its end.
                 irm_status = CASE WHEN lots.content_fingerprint != excluded.content_fingerprint
                     THEN excluded.irm_status ELSE lots.irm_status END,
                 cam_status = CASE WHEN lots.content_fingerprint != excluded.content_fingerprint
