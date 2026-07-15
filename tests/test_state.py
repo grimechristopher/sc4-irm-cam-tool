@@ -214,3 +214,99 @@ def test_migration_collapses_duplicate_tgi_rows_preferring_approved(tmp_path):
     assert len(all_rows) == 1, "the two colliding rows must collapse to exactly one"
     assert all_rows[0].decision == "approved", "approved must win over pending regardless of recency"
     assert all_rows[0].lot_tgi == "0000006f:000000de"  # 111 = 0x6f, 222 = 0xde
+
+
+def test_migration_survives_a_crash_partway_through_the_rebuild_sequence(tmp_path):
+    # The migration's rename -> recreate -> re-insert -> drop sequence must
+    # be one atomic transaction. Without that, a process death midway
+    # through (e.g. right after the ALTER TABLE RENAME, before the new
+    # `lots` table is created and populated) would durably persist a torn
+    # state to disk: the next StateStore() would see no `lots` table at
+    # all, misread that as a fresh database, and silently create an empty
+    # one -- stranding the real data (including this approved row) under
+    # the renamed table forever, with no error.
+    #
+    # This reproduces that failure mode using the exact same low-level
+    # mechanism the fixed migration itself uses (manual transaction control
+    # via `isolation_level = None` plus an explicit `BEGIN`) to run the
+    # rename, the recreate, AND a partial re-insert -- then abandons the
+    # connection without COMMIT, mirroring a hard crash where no cleanup
+    # code gets to run at all. It first asserts the *torn state never
+    # becomes durable* (the whole multi-statement sequence rolls back
+    # together, not just the rename), then that a fresh StateStore still
+    # completes the real migration correctly afterward.
+    import sqlite3
+
+    from plugin_scanner.state import _SCHEMA
+
+    db_path = tmp_path / "old.sqlite"
+    conn = sqlite3.connect(db_path)
+    conn.execute("""
+        CREATE TABLE lots (
+            content_hash TEXT PRIMARY KEY,
+            file_path TEXT NOT NULL,
+            package_name TEXT,
+            lot_name TEXT,
+            purpose_type TEXT,
+            tiles INTEGER,
+            current_stage INTEGER,
+            current_capacity INTEGER,
+            current_zone_types TEXT,
+            irm_status TEXT,
+            cam_status TEXT,
+            proposed_fix TEXT,
+            multi_lot_bundle INTEGER NOT NULL DEFAULT 0,
+            lot_config_file TEXT,
+            lot_config_group INTEGER,
+            lot_config_instance INTEGER,
+            building_file TEXT,
+            building_group INTEGER,
+            building_instance INTEGER,
+            decision TEXT NOT NULL DEFAULT 'pending',
+            first_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
+            last_scanned_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+    """)
+    conn.execute("""
+        INSERT INTO lots (content_hash, file_path, lot_config_group, lot_config_instance, decision)
+        VALUES ('h_approved', '/a', 111, 222, 'approved')
+    """)
+    conn.commit()
+    conn.close()
+
+    # Simulate a crash well past just the rename: BEGIN, RENAME, CREATE the
+    # new `lots` table, and INSERT one row into it (mirroring a crash
+    # midway through the re-insert loop) -- then abandon the connection
+    # with no COMMIT at all, exactly as a killed process would.
+    crash_conn = sqlite3.connect(db_path)
+    crash_conn.isolation_level = None
+    crash_conn.execute("BEGIN")
+    crash_conn.execute("ALTER TABLE lots RENAME TO lots_old_content_hash_schema")
+    crash_conn.execute(_SCHEMA)
+    crash_conn.execute(
+        "INSERT INTO lots (lot_tgi, content_fingerprint, file_path) VALUES ('deadbeef:deadbeef', 'fp', '/tmp')"
+    )
+    crash_conn.close()  # no COMMIT -- none of the above must survive this
+
+    # Before even constructing a StateStore: confirm the torn state was
+    # never made durable. The original `lots` table (content_hash schema,
+    # with its approved row) must be back, with no leftover
+    # `lots_old_content_hash_schema` table from the aborted attempt.
+    check_conn = sqlite3.connect(db_path)
+    tables = [r[0] for r in check_conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
+    assert tables == ["lots"], "the whole rebuild sequence must roll back together, not just the rename"
+    cols = [r[1] for r in check_conn.execute("PRAGMA table_info(lots)").fetchall()]
+    assert "content_hash" in cols, "original pre-migration schema must survive an interrupted migration"
+    surviving_rows = check_conn.execute("SELECT content_hash, decision FROM lots").fetchall()
+    assert surviving_rows == [("h_approved", "approved")]
+    check_conn.close()
+
+    # A completely fresh StateStore, opened after the "crash", must still
+    # find the original schema intact and complete the real migration
+    # cleanly -- not silently produce an empty `lots` table, and not lose
+    # the approved decision.
+    store = StateStore(db_path)
+    all_rows = store._query("1=1")
+    assert len(all_rows) == 1
+    assert all_rows[0].decision == "approved"
+    assert all_rows[0].lot_tgi == "0000006f:000000de"  # 111 = 0x6f, 222 = 0xde

@@ -89,41 +89,65 @@ class StateStore:
         physically, one lot) to a single row, preferring `approved` over
         `rejected` over `pending`, tie-broken by most recent scan. Drops
         rows with no recorded TGI at all (predate location tracking).
+
+        The rename -> recreate -> re-insert -> drop sequence below must be
+        atomic. Without an explicit transaction, a crash between the RENAME
+        and the rest would leave `lots` renamed away with nothing to
+        replace it: the *next* run's `PRAGMA table_info(lots)` would find no
+        `lots` table at all, misread that as a fresh database, and silently
+        create an empty one -- stranding all the real data (including
+        approved decisions) under the renamed table forever, with no error.
+        So the whole sequence runs under one explicit BEGIN/COMMIT, with a
+        ROLLBACK on any failure, using fully manual transaction control
+        (`isolation_level = None`) so sqlite3's own implicit-transaction
+        handling doesn't interfere with -- or silently auto-commit -- any
+        statement in the middle of it.
         """
         cols = [r[1] for r in self._conn.execute("PRAGMA table_info(lots)").fetchall()]
         if not cols or "content_hash" not in cols:
             return  # fresh DB, or already migrated
 
-        old_rows = self._conn.execute(f"SELECT {', '.join(cols)} FROM lots").fetchall()
-        by_tgi: dict[str, dict] = {}
-        for row in old_rows:
-            row_dict = dict(zip(cols, row))
-            group, instance = row_dict.get("lot_config_group"), row_dict.get("lot_config_instance")
-            if group is None or instance is None:
-                continue  # no recorded TGI -- orphaned pre-migration row, drop it
-            tgi = lot_tgi_for(group, instance)
-            existing = by_tgi.get(tgi)
-            if existing is None:
-                by_tgi[tgi] = row_dict
-                continue
-            existing_rank = _DECISION_RANK.get(existing.get("decision"), 0)
-            new_rank = _DECISION_RANK.get(row_dict.get("decision"), 0)
-            if new_rank > existing_rank:
-                by_tgi[tgi] = row_dict
-            elif new_rank == existing_rank and row_dict.get("last_scanned_at", "") > existing.get("last_scanned_at", ""):
-                by_tgi[tgi] = row_dict
+        original_isolation_level = self._conn.isolation_level
+        self._conn.isolation_level = None  # full manual transaction control
+        try:
+            self._conn.execute("BEGIN")
 
-        self._conn.execute("ALTER TABLE lots RENAME TO lots_old_content_hash_schema")
-        self._conn.execute(_SCHEMA)
-        for tgi, row_dict in by_tgi.items():
-            payload = {c: row_dict.get(c) for c in _COLUMNS if c not in ("lot_tgi", "content_fingerprint")}
-            payload["lot_tgi"] = tgi
-            payload["content_fingerprint"] = row_dict.get("content_hash", "")
-            placeholders = ", ".join(f":{c}" for c in _COLUMNS)
-            columns = ", ".join(_COLUMNS)
-            self._conn.execute(f"INSERT INTO lots ({columns}) VALUES ({placeholders})", payload)
-        self._conn.execute("DROP TABLE lots_old_content_hash_schema")
-        self._conn.commit()
+            old_rows = self._conn.execute(f"SELECT {', '.join(cols)} FROM lots").fetchall()
+            by_tgi: dict[str, dict] = {}
+            for row in old_rows:
+                row_dict = dict(zip(cols, row))
+                group, instance = row_dict.get("lot_config_group"), row_dict.get("lot_config_instance")
+                if group is None or instance is None:
+                    continue  # no recorded TGI -- orphaned pre-migration row, drop it
+                tgi = lot_tgi_for(group, instance)
+                existing = by_tgi.get(tgi)
+                if existing is None:
+                    by_tgi[tgi] = row_dict
+                    continue
+                existing_rank = _DECISION_RANK.get(existing.get("decision"), 0)
+                new_rank = _DECISION_RANK.get(row_dict.get("decision"), 0)
+                if new_rank > existing_rank:
+                    by_tgi[tgi] = row_dict
+                elif new_rank == existing_rank and row_dict.get("last_scanned_at", "") > existing.get("last_scanned_at", ""):
+                    by_tgi[tgi] = row_dict
+
+            self._conn.execute("ALTER TABLE lots RENAME TO lots_old_content_hash_schema")
+            self._conn.execute(_SCHEMA)
+            for tgi, row_dict in by_tgi.items():
+                payload = {c: row_dict.get(c) for c in _COLUMNS if c not in ("lot_tgi", "content_fingerprint")}
+                payload["lot_tgi"] = tgi
+                payload["content_fingerprint"] = row_dict.get("content_hash", "")
+                placeholders = ", ".join(f":{c}" for c in _COLUMNS)
+                columns = ", ".join(_COLUMNS)
+                self._conn.execute(f"INSERT INTO lots ({columns}) VALUES ({placeholders})", payload)
+            self._conn.execute("DROP TABLE lots_old_content_hash_schema")
+
+            self._conn.execute("COMMIT")
+        except BaseException:
+            self._conn.execute("ROLLBACK")
+            raise
+        finally:
+            self._conn.isolation_level = original_isolation_level
 
     def upsert(self, finding: LotFinding) -> None:
         """Insert a new TGI, or refresh an existing one's location/physical
