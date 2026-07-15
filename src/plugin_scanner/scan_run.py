@@ -1,59 +1,31 @@
-"""Orchestrates one scan pass: walk Plugins, hash each found lot, and upsert
-new/changed findings into the state store (unchanged hashes are skipped)."""
+"""Orchestrates one scan pass: walk Plugins, identify each found lot by its
+own TGI, and upsert findings into the state store. `StateStore.upsert`
+itself decides whether a lot's diagnosis needs updating (its
+`content_fingerprint` changed since last scan) or should be left alone
+(unchanged) -- this module always computes and passes the current, real
+diagnosis, and trusts state.py to apply it correctly either way.
+"""
 from __future__ import annotations
 
 import hashlib
 import json
-from collections import Counter
 from pathlib import Path
 
 from .rules import cam_target_stage, irm_violation, is_growable_industrial_zone, natural_stage
 from .scanner import LotRecord, scan_folder
 from .sc4pac_meta import PackageIndex
-from .state import LotFinding, StateStore
+from .state import LotFinding, StateStore, lot_tgi_for
 
 _VANILLA_MAX_INDUSTRIAL_STAGE = 3
 
 
-# NOTE: hashes derived content properties, not the raw exemplar TGI + bytes.
-# This is a known trade-off: two genuinely different lots with identical
-# stats in different folders would collide. A full fix would need
-# scanner.py's LotRecord to carry TGI/raw exemplar bytes; deferred for now.
-#
-# This exact formula (and no other field) MUST stay stable for any record
-# that doesn't collide with a sibling in the same scan pass: it's already
-# live in every user's real state.sqlite, including rows with
-# decision='approved' whose fix has already been written to their Plugins
-# folder. Changing it here would silently orphan those rows on next scan --
-# see test_content_hash_matches_the_real_already_stored_value_for_astra_zeneca,
-# which locks in the exact hash already stored for a real approved finding.
-# The disambiguation needed for genuine same-Building siblings (identical
-# purpose/capacity/growth_stage/zone_types/occupant_size, differing only in
-# `tiles`, which is deliberately excluded here) lives in
-# _disambiguated_content_hash below, applied only when run_scan detects an
-# actual collision within one folder's own records -- never unconditionally.
-def _content_hash(record: LotRecord) -> str:
-    payload = json.dumps(
-        {
-            "purpose": record.purpose,
-            "capacity": record.capacity,
-            "growth_stage": record.growth_stage,
-            "zone_types": sorted(record.zone_types) if record.zone_types else None,
-            "occupant_size": record.occupant_size,
-        },
-        sort_keys=True,
-    ).encode()
-    return hashlib.sha256(payload).hexdigest()
-
-
-def _disambiguated_content_hash(record: LotRecord) -> str:
-    """Only used when _content_hash collides with a sibling within the same
-    scan pass (e.g. two LotConfigs sharing one Building, differing only in
-    tiles, which _content_hash deliberately excludes). Folds in the
-    LotConfig's own TGI -- stable across folder moves since it's embedded in
-    the exemplar file's own bytes, not derived from the path -- to break the
-    tie. Never used for a record that doesn't collide, so it can't disturb
-    any already-stored hash for a lot that was never ambiguous.
+def _content_fingerprint(record: LotRecord) -> str:
+    """Detects when a known TGI's diagnosed content has changed since last
+    scan (see state.py's `upsert`, which compares this against what's
+    stored to decide whether to reset a lot's decision/diagnosis). No
+    longer the identity itself -- that's `lot_tgi` now. Deliberately
+    excludes `tiles`: a footprint-only variant sharing a Building with a
+    sibling shouldn't look like "changed content" on its own.
     """
     payload = json.dumps(
         {
@@ -62,8 +34,6 @@ def _disambiguated_content_hash(record: LotRecord) -> str:
             "growth_stage": record.growth_stage,
             "zone_types": sorted(record.zone_types) if record.zone_types else None,
             "occupant_size": record.occupant_size,
-            "lot_config_group": record.lot_config_group,
-            "lot_config_instance": record.lot_config_instance,
         },
         sort_keys=True,
     ).encode()
@@ -87,18 +57,12 @@ def _evaluate_folder(records: list[LotRecord]) -> list[tuple[str, str, dict | No
     """Folder-wide CAM fix decision: find the folder's current-highest growth
     stage among eligible LotConfigs, bump only the ones sitting at that
     stage, leave every other LotConfig untouched -- even one sharing a
-    Building with a record that IS being bumped. See the design doc's "Fix
-    algorithm" section for the full reasoning, including why grouping by
-    Building first (an earlier, incorrect draft) would have wrongly dragged
-    a lower-stage sibling up with its bumped group-mate.
+    Building with a record that IS being bumped.
     """
     eligible = [r for r in records if _is_cam_eligible(r)]
     top_stage = max((r.growth_stage for r in eligible), default=None)
     can_extend = top_stage is not None and top_stage <= _VANILLA_MAX_INDUSTRIAL_STAGE
 
-    # For each Building that has at least one record being bumped, the
-    # largest tiles among only ITS bumped siblings -- the reference used to
-    # recompute that Building's one shared Capacity Satisfied value.
     bumped_reference_tiles: dict[tuple, int] = {}
     if can_extend:
         for r in eligible:
@@ -147,20 +111,14 @@ def run_scan(plugins_root: Path, store: StateStore, package_index: PackageIndex 
         evaluations = _evaluate_folder(records)
         package_name = package_index.package_for_path(str(folder)) if package_index else None
 
-        base_hashes = [_content_hash(r) for r in records]
-        collision_counts = Counter(base_hashes)
-        content_hashes = [
-            base_hash if collision_counts[base_hash] == 1 else _disambiguated_content_hash(record)
-            for record, base_hash in zip(records, base_hashes)
-        ]
-
-        for record, content_hash, (irm_status, cam_status, proposed_fix) in zip(records, content_hashes, evaluations):
+        for record, (irm_status, cam_status, proposed_fix) in zip(records, evaluations):
+            lot_tgi = lot_tgi_for(record.lot_config_group, record.lot_config_instance)
             zone_types_str = ",".join(map(str, sorted(record.zone_types))) if record.zone_types else None
-            already_seen = store.has_seen(content_hash)
 
             store.upsert(
                 LotFinding(
-                    content_hash=content_hash,
+                    lot_tgi=lot_tgi,
+                    content_fingerprint=_content_fingerprint(record),
                     file_path=str(record.folder),
                     package_name=package_name,
                     lot_name=None,
@@ -169,9 +127,10 @@ def run_scan(plugins_root: Path, store: StateStore, package_index: PackageIndex 
                     current_stage=record.growth_stage,
                     current_capacity=record.capacity,
                     current_zone_types=zone_types_str,
-                    irm_status=None if already_seen else irm_status,
-                    cam_status=None if already_seen else cam_status,
-                    proposed_fix=None if already_seen else (json.dumps(proposed_fix) if proposed_fix else None),
+                    irm_status=irm_status,
+                    cam_status=cam_status,
+                    proposed_fix=json.dumps(proposed_fix) if proposed_fix else None,
+                    decision="pending",  # only takes effect on a genuinely new lot_tgi (fresh INSERT); state.py's ON CONFLICT ignores this and decides the real decision itself based on whether content_fingerprint changed
                     multi_lot_bundle=int(record.multi_lot_bundle),
                     lot_config_file=str(record.lot_config_file),
                     lot_config_group=record.lot_config_group,

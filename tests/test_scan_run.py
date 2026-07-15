@@ -73,7 +73,7 @@ def test_run_scan_is_idempotent_on_unchanged_files(tmp_path):
     second_pending = store.pending()
 
     assert len(first_pending) == len(second_pending) == 1
-    assert first_pending[0].content_hash == second_pending[0].content_hash
+    assert first_pending[0].content_fingerprint == second_pending[0].content_fingerprint
 
 
 def test_run_scan_keeps_package_name_fresh_across_rescans(tmp_path):
@@ -95,8 +95,8 @@ def test_run_scan_keeps_package_name_fresh_across_rescans(tmp_path):
     assert second_pending[0].package_name == "mattb325:astra-zeneca-laboratory"  # must not go None
 
 
-def test_content_hash_stable_across_folder_move(tmp_path):
-    from plugin_scanner.scan_run import _content_hash
+def test_content_fingerprint_stable_across_folder_move(tmp_path):
+    from plugin_scanner.scan_run import _content_fingerprint
     from plugin_scanner.scanner import scan_folder
 
     folder_a = tmp_path / "path-a" / "mattb325.astra-zeneca-laboratory.standard.1.0.0.sc4pac"
@@ -109,9 +109,9 @@ def test_content_hash_stable_across_folder_move(tmp_path):
     (folder_b / "building.SC4Desc").write_bytes((FIXTURES / "astra_zeneca_building.sc4desc").read_bytes())
     (folder_b / "lot.SC4Lot").write_bytes((FIXTURES / "astra_zeneca_lot.sc4lot").read_bytes())
 
-    hash_a = _content_hash(scan_folder(folder_a)[0])
-    hash_b = _content_hash(scan_folder(folder_b)[0])
-    assert hash_a == hash_b
+    fingerprint_a = _content_fingerprint(scan_folder(folder_a)[0])
+    fingerprint_b = _content_fingerprint(scan_folder(folder_b)[0])
+    assert fingerprint_a == fingerprint_b
 
 
 def test_run_scan_populates_growth_stage_fix_for_cam_candidate(tmp_path):
@@ -161,28 +161,29 @@ def test_run_scan_end_to_end_with_real_bundle_fixtures_bumps_both_siblings(tmp_p
     stages = {json.loads(f.proposed_fix)["growth_stage"] for f in pending}
     assert len(stages) == 1
 
-    # The two siblings are a genuine _content_hash collision (identical
-    # purpose/capacity/growth_stage/zone_types/occupant_size, differing only
-    # in tiles, which _content_hash excludes) -- run_scan must have detected
-    # that and disambiguated them, or only one of the two would have
-    # survived as a distinct row (they share one PRIMARY KEY otherwise).
-    hashes = {f.content_hash for f in pending}
-    assert len(hashes) == 2
+    # The two siblings are genuinely distinct LotConfig exemplars (different
+    # lot_config_instance each), so their identity (lot_tgi) is naturally
+    # distinct -- no content-hash-collision disambiguation is needed anymore
+    # under TGI-based identity.
+    tgis = {f.lot_tgi for f in pending}
+    assert len(tgis) == 2
 
 
-def test_content_hash_matches_the_real_already_stored_value_for_astra_zeneca(tmp_path):
-    # This exact hash is already live in the user's real state.sqlite under
-    # decision='approved', with a fix already written to their Plugins
-    # folder. _content_hash's payload must NEVER change for a non-colliding
-    # record, or every already-approved/applied finding in every user's real
-    # database would silently orphan on next scan.
-    from plugin_scanner.scan_run import _content_hash
+def test_content_fingerprint_matches_the_real_already_stored_value_for_astra_zeneca(tmp_path):
+    # This exact fingerprint is already live in the user's real state.sqlite
+    # (as content_fingerprint, post-migration from the old content_hash
+    # column) under decision='approved', with a fix already written to their
+    # Plugins folder. _content_fingerprint's payload must NEVER change for
+    # this record, or the already-approved/applied finding in the real
+    # database would silently look "changed" and reset to pending on next
+    # scan.
+    from plugin_scanner.scan_run import _content_fingerprint
     from plugin_scanner.scanner import scan_folder
 
     plugins_root = _make_plugins_folder(tmp_path)
     folder = plugins_root / "400-industrial" / "mattb325.astra-zeneca-laboratory.standard.1.0.0.sc4pac"
 
-    assert _content_hash(scan_folder(folder)[0]) == (
+    assert _content_fingerprint(scan_folder(folder)[0]) == (
         "a0785e10401d115a795fea7a2fe08c4e12306122f1e60633c1f2d13cbd60a705"
     )
 
@@ -352,3 +353,52 @@ def test_evaluate_folder_already_camified_family_stays_ok():
     irm_status, cam_status, proposed_fix = _evaluate_folder([already_fixed])[0]
     assert cam_status == "ok"
     assert proposed_fix is None
+
+
+def test_run_scan_uses_lot_tgi_not_content_hash(tmp_path):
+    plugins_root = _make_plugins_folder(tmp_path)
+    store = StateStore(tmp_path / "state.sqlite")
+
+    run_scan(plugins_root, store, package_index=None)
+
+    pending = store.pending()
+    assert len(pending) == 1
+    assert pending[0].lot_tgi == "a8fbd372:3d5e601c"  # Astra Zeneca's real LotConfig TGI
+
+
+def test_run_scan_resets_approved_decision_when_content_changes(tmp_path):
+    # Simulate a mod update: scan once, approve, then simulate "this TGI's
+    # content used to be different" by directly poisoning the stored
+    # fingerprint (cheaper and more reliable than fabricating a second real
+    # fixture file with genuinely different stats) -- equivalent to what a
+    # real changed file would produce on the next scan, since run_scan
+    # always recomputes the real fingerprint fresh from the actual file.
+    plugins_root = _make_plugins_folder(tmp_path)
+    store = StateStore(tmp_path / "state.sqlite")
+    run_scan(plugins_root, store, package_index=None)
+    tgi = store.pending()[0].lot_tgi
+    store.decide(tgi, "approved")
+
+    store._conn.execute(
+        "UPDATE lots SET content_fingerprint = 'deliberately-stale' WHERE lot_tgi = ?", (tgi,)
+    )
+    store._conn.commit()
+
+    run_scan(plugins_root, store, package_index=None)
+
+    row = store._query(f"lot_tgi = '{tgi}'")[0]
+    assert row.decision == "pending", "changed content must reset an existing approval"
+    assert row.content_fingerprint != "deliberately-stale"
+
+
+def test_run_scan_preserves_approved_decision_when_content_unchanged(tmp_path):
+    plugins_root = _make_plugins_folder(tmp_path)
+    store = StateStore(tmp_path / "state.sqlite")
+    run_scan(plugins_root, store, package_index=None)
+    tgi = store.pending()[0].lot_tgi
+    store.decide(tgi, "approved")
+
+    run_scan(plugins_root, store, package_index=None)  # re-scan, nothing changed
+
+    row = store._query(f"lot_tgi = '{tgi}'")[0]
+    assert row.decision == "approved", "an unchanged re-scan must not disturb an existing approval"
