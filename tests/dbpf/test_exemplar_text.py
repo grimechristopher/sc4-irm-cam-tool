@@ -31,6 +31,24 @@ def test_serialize_text_round_trips():
     assert reparsed[0x00000020].values == props[0x00000020].values
 
 
+def test_float32_round_trips_exactly_even_with_many_significant_digits():
+    # Real value from a real installed lot (Mattb325 Mail Distribution
+    # Centre's Occupant Size) that exposed a genuine bug: formatting with a
+    # fixed 8-decimal-place precision (`f"{v:.8f}"`) silently rounds this
+    # value to 40.65399933, which no longer parses back to the exact same
+    # float -- tripping patch.py's "did an untouched property change"
+    # safety check on an otherwise-untouched property, and silently
+    # dropping an approved fix that never should have been affected.
+    value = 40.65399932861328
+    props = {
+        0x27812810: Property(id=0x27812810, name="Occupant Size", type="Float32",
+                              values=[value, 19.763999938964844, 31.361000061035156], is_array=True),
+    }
+    buf = serialize_text(props)
+    reparsed = parse_text(buf)
+    assert reparsed[0x27812810].values == props[0x27812810].values
+
+
 def test_single_property_construction_and_serialization():
     props = {
         0x27812837: Property(id=0x27812837, name="Growth Stage", type="Uint8", values=[5], is_array=False),

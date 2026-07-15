@@ -42,7 +42,12 @@ def _format_int(v: int, type_name: str) -> str:
 
 def _format_value(v, type_name: str) -> str:
     if type_name == "Float32":
-        return f"{v:.8f}"
+        # repr() gives the shortest decimal string that parses back to the
+        # exact same float -- a fixed `.8f` precision doesn't guarantee
+        # that (some real values need more digits), and an inexact
+        # round-trip on an untouched property silently trips patch.py's
+        # "did anything unintended change" safety check.
+        return repr(v)
     if type_name == "Bool":
         return "True" if v else "False"
     return _format_int(v, type_name)
