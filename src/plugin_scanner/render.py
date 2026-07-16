@@ -28,12 +28,18 @@ def render_to_rgba(
     the depth buffer), single fixed light direction, nearest-neighbor
     texture sampling. `positions` are expected already in the [-1, 1] view
     volume on X/Y (camera setup and model-to-view transform are a later
-    task's job, not this function's).
+    task's job, not this function's). Depth convention: smaller Z is nearer
+    the camera (the buffer starts at +inf and only a strictly-smaller Z
+    overwrites a pixel) -- callers feeding positions into this function
+    must match that sense.
     """
     image = np.zeros((height, width, 4), dtype=np.uint8)
     depth = np.full((height, width), np.inf, dtype=np.float32)
     tex_h, tex_w = texture.shape[0], texture.shape[1]
 
+    # A single fixed key light, angled up and to the right of the camera
+    # (matching SC4's own game-camera lighting rather than a straight-on
+    # headlight, so roofline/wall-facing differences stay visible).
     light_dir = np.array([0.4, 0.6, 0.7], dtype=np.float32)
     light_dir /= np.linalg.norm(light_dir)
 
@@ -110,6 +116,7 @@ def write_png(image: np.ndarray, path: Path) -> None:
         return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", zlib.crc32(tag + payload))
 
     signature = b"\x89PNG\r\n\x1a\n"
+    # 8-bit depth, color type 6 (RGBA), no compression/filter/interlace variants.
     ihdr = chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
 
     raw = bytearray()

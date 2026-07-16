@@ -28,6 +28,39 @@ def test_render_flat_quad_facing_camera():
     assert image[60, 4, 2] < 50
 
 
+def test_render_z_buffer_nearer_triangle_wins():
+    # Two overlapping, camera-facing quads on the same XY footprint but at
+    # different depths: one nearer the camera (z=-0.5, smaller z) and one
+    # farther away (z=0.5). render_to_rgba's depth test treats smaller z as
+    # nearer (`if z >= depth[...]: continue`) -- this pins that convention
+    # down so the camera-transform task built on top of this function can
+    # rely on it. One mesh, one 2x1 atlas texture (left half red for the
+    # near quad, right half blue for the far quad, via per-vertex UVs),
+    # faces listed far-first so a correct result can only come from the
+    # depth test, not draw order.
+    near_positions = np.array(
+        [[-1, -1, -0.5], [1, -1, -0.5], [1, 1, -0.5], [-1, 1, -0.5]], dtype=np.float32
+    )
+    far_positions = np.array(
+        [[-1, -1, 0.5], [1, -1, 0.5], [1, 1, 0.5], [-1, 1, 0.5]], dtype=np.float32
+    )
+    positions = np.concatenate([far_positions, near_positions], axis=0)
+
+    atlas = np.zeros((1, 2, 4), dtype=np.uint8)
+    atlas[0, 0] = [255, 0, 0, 255]  # left half: red (near quad's UVs point here)
+    atlas[0, 1] = [0, 0, 255, 255]  # right half: blue (far quad's UVs point here)
+    far_uvs = np.array([[0.5, 0], [1, 0], [1, 1], [0.5, 1]], dtype=np.float32)
+    near_uvs = np.array([[0, 0], [0.5, 0], [0.5, 1], [0, 1]], dtype=np.float32)
+    uvs = np.concatenate([far_uvs, near_uvs], axis=0)
+
+    faces = np.array([[0, 1, 2], [0, 2, 3], [4, 5, 6], [4, 6, 7]], dtype=np.uint16)
+
+    image = render_to_rgba(positions, uvs, faces, atlas, width=8, height=8)
+    center = image[4, 4]
+    assert center[0] > 200  # red (near quad) wins the depth test
+    assert center[2] < 50  # not blue (the far quad, listed first in faces)
+
+
 def test_write_png_produces_valid_png_signature(tmp_path):
     image = np.zeros((4, 4, 4), dtype=np.uint8)
     image[:, :, 3] = 255
