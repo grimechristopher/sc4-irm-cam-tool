@@ -106,6 +106,37 @@ def render_to_rgba(
     return image
 
 
+def fit_to_view(positions: np.ndarray) -> np.ndarray:
+    """Center a model on its own bounding box, rotate to a fixed elevated
+    three-quarter angle (yaw 35 deg, pitch 25 deg -- chosen to show
+    roofline + two walls + texture, the cues this feature needs), then
+    scale uniformly so the model fills the [-1, 1] view volume with a
+    small margin.
+    """
+    center = (positions.min(axis=0) + positions.max(axis=0)) / 2.0
+    centered = positions - center
+
+    yaw = np.radians(35.0)
+    pitch = np.radians(25.0)
+
+    cos_y, sin_y = np.cos(yaw), np.sin(yaw)
+    rot_yaw = np.array(
+        [[cos_y, 0, sin_y], [0, 1, 0], [-sin_y, 0, cos_y]], dtype=np.float32
+    )
+    cos_p, sin_p = np.cos(pitch), np.sin(pitch)
+    rot_pitch = np.array(
+        [[1, 0, 0], [0, cos_p, -sin_p], [0, sin_p, cos_p]], dtype=np.float32
+    )
+
+    rotated = centered @ rot_yaw.T @ rot_pitch.T
+
+    extent = np.abs(rotated).max()
+    if extent == 0:
+        return rotated
+    scale = 0.9 / extent  # 0.9 leaves a small margin inside [-1, 1]
+    return rotated * scale
+
+
 def write_png(image: np.ndarray, path: Path) -> None:
     """Minimal PNG encoder (stdlib zlib only, no Pillow dependency) --
     8-bit RGBA, no interlacing, one zlib-compressed IDAT.

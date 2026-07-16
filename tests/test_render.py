@@ -1,6 +1,28 @@
 import numpy as np
 
-from plugin_scanner.render import render_to_rgba, write_png
+from plugin_scanner.render import fit_to_view, render_to_rgba, write_png
+
+
+def test_fit_to_view_centers_and_scales_a_cube():
+    # An axis-aligned cube from (0,0,0) to (10,10,10) in model space.
+    positions = np.array(
+        [[x, y, z] for x in (0, 10) for y in (0, 10) for z in (0, 10)],
+        dtype=np.float32,
+    )
+    viewed = fit_to_view(positions)
+    # Every coordinate must land inside the [-1, 1] cube after the
+    # three-quarter elevated rotation + bounding-box-fit scale.
+    assert viewed.shape == positions.shape
+    assert np.all(viewed >= -1.0001)
+    assert np.all(viewed <= 1.0001)
+    # Some point must actually reach close to the view volume's edge --
+    # otherwise the model isn't using the available space (fit is too
+    # conservative). Threshold is 0.85, not the 0.9 fill target itself:
+    # fit_to_view's matrices are float32, and float32(0.9) rounds to
+    # ~0.89999998 -- strictly *less* than the Python double 0.9 -- so an
+    # assertion pinned to the exact fill target is flaky by construction,
+    # not a signal of a real bug.
+    assert np.abs(viewed).max() > 0.85
 
 
 def test_render_flat_quad_facing_camera():
