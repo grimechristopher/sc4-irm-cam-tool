@@ -159,3 +159,57 @@ def decode_dxt1(data: bytes, width: int, height: int) -> np.ndarray:
         .reshape(height, width, 4)
     )
     return out
+
+
+def decode_dxt3(data: bytes, width: int, height: int) -> np.ndarray:
+    """Decode a DXT3 (BC2) block stream to an (height, width, 4) uint8 RGBA array.
+
+    Unlike DXT1, alpha is stored explicitly (4 bits/pixel, no interpolation)
+    and the color block always uses 4-color interpolation -- there is no
+    punch-through-alpha variant, since alpha is already handled separately.
+    """
+    if width % 4 != 0 or height % 4 != 0:
+        raise FSHParseError(f"DXT3 dimensions must be a multiple of 4, got {width}x{height}")
+    blocks_x = width // 4
+    blocks_y = height // 4
+    num_blocks = blocks_x * blocks_y
+    if len(data) < num_blocks * 16:
+        raise FSHParseError(f"DXT3 data too short: need {num_blocks * 16} bytes, got {len(data)}")
+
+    raw = np.frombuffer(data[: num_blocks * 16], dtype=np.uint8).reshape(num_blocks, 16)
+    alpha_bytes = raw[:, 0:8]  # 8 bytes = 16 nibbles per block, one per pixel
+    color0 = raw[:, 8].astype(np.uint32) | (raw[:, 9].astype(np.uint32) << 8)
+    color1 = raw[:, 10].astype(np.uint32) | (raw[:, 11].astype(np.uint32) << 8)
+    indices = (
+        raw[:, 12].astype(np.uint32)
+        | (raw[:, 13].astype(np.uint32) << 8)
+        | (raw[:, 14].astype(np.uint32) << 16)
+        | (raw[:, 15].astype(np.uint32) << 24)
+    )
+
+    c0 = _unpack_565(color0).astype(np.int32)
+    c1 = _unpack_565(color1).astype(np.int32)
+    c2 = (2 * c0 + c1) // 3  # DXT3 always 4-color mode, no punch-through variant
+    c3 = (c0 + 2 * c1) // 3
+    palette = np.stack([c0, c1, c2, c3], axis=1)  # (num_blocks, 4, 3)
+
+    shifts = (2 * np.arange(16)).astype(np.uint32)  # 2 bits per pixel, pixel i at bit 2*i
+    codes = (indices[:, None] >> shifts) & 0x3  # (num_blocks, 16)
+    block_ids = np.arange(num_blocks)[:, None]
+    rgb = palette[block_ids, codes]  # (num_blocks, 16, 3)
+
+    # Alpha: nibble i is in byte i//2, low nibble if i even else high nibble.
+    nibble_bytes = alpha_bytes[:, np.arange(16) // 2]  # (num_blocks, 16)
+    is_high_nibble = np.arange(16) % 2 == 1
+    nibble = np.where(is_high_nibble, nibble_bytes >> 4, nibble_bytes & 0x0F)
+    alpha = (nibble.astype(np.uint32) * 17).astype(np.uint8)  # 4-bit (0-15) -> 8-bit (0-255)
+
+    blocks = np.concatenate([rgb, alpha[..., None]], axis=-1).astype(np.uint8)  # (num_blocks, 16, 4)
+    # Reshape (num_blocks, 16, 4) -> (blocks_y, blocks_x, 4, 4, 4) -> transpose
+    # block-row/pixel-row so scanlines read correctly -> (height, width, 4).
+    out = (
+        blocks.reshape(blocks_y, blocks_x, 4, 4, 4)
+        .transpose(0, 2, 1, 3, 4)
+        .reshape(height, width, 4)
+    )
+    return out

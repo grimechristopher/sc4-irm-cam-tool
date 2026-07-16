@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from plugin_scanner.dbpf.fsh import FSHParseError, decode_dxt1, parse_fsh_header
+from plugin_scanner.dbpf.fsh import FSHParseError, decode_dxt1, decode_dxt3, parse_fsh_header
 
 DXT1_FIXTURE = Path(__file__).parent.parent / "fixtures" / "fsh_lowes_dctr_dxt1.bin"
 DXT3_FIXTURE = Path(__file__).parent.parent / "fixtures" / "fsh_dxt3_sample.bin"
@@ -117,3 +117,50 @@ def test_decode_dxt1_real_fixture_shape():
     rgba = decode_dxt1(entry.pixel_data, entry.width, entry.height)
     assert rgba.shape == (entry.height, entry.width, 4)
     assert rgba.dtype == np.uint8
+
+
+def test_decode_dxt3_single_block_alpha_and_color():
+    # All alpha nibbles = 0xF (full opacity, 15*17=255). Color block:
+    # color0=0xF800 (red), color1=0x001F (blue), all indices 0 -> pure red.
+    alpha_bytes = struct.pack("<Q", 0xFFFFFFFFFFFFFFFF)
+    color_bytes = struct.pack("<HHI", 0xF800, 0x001F, 0x00000000)
+    block = alpha_bytes + color_bytes
+    rgba = decode_dxt3(block, width=4, height=4)
+    assert rgba.shape == (4, 4, 4)
+    assert (rgba[:, :, 0] == 255).all()
+    assert (rgba[:, :, 3] == 255).all()
+
+
+def test_decode_dxt3_varying_alpha_per_pixel():
+    # Two different alpha nibbles: first 8 pixels get nibble 0x0 (alpha=0),
+    # next 8 pixels get nibble 0xF (alpha=255). Color block is irrelevant
+    # to this test (all same color), so use color0=color1=0xFFFF (white).
+    alpha_bytes = struct.pack("<Q", 0xFFFFFFFF00000000)  # low 32 bits (pixels 0-7) = 0x0 nibbles, high 32 bits (pixels 8-15) = 0xF nibbles
+    color_bytes = struct.pack("<HHI", 0xFFFF, 0xFFFF, 0x00000000)
+    block = alpha_bytes + color_bytes
+    rgba = decode_dxt3(block, width=4, height=4)
+    flat_alpha = rgba.reshape(-1, 4)[:, 3]  # 16 pixels in raster order
+    assert (flat_alpha[:8] == 0).all()
+    assert (flat_alpha[8:] == 255).all()
+
+
+def test_decode_dxt3_real_fixture_shape():
+    from plugin_scanner.dbpf.fsh import parse_fsh_header
+
+    entries = parse_fsh_header(DXT3_FIXTURE.read_bytes())
+    entry = entries[0]
+    rgba = decode_dxt3(entry.pixel_data, entry.width, entry.height)
+    assert rgba.shape == (entry.height, entry.width, 4)
+
+
+def test_decode_dxt3_multi_block_placement():
+    # 8x4 image, two blocks side by side, distinct solid colors: red left, green right.
+    def make_block(color0, color1, alpha_word=0xFFFFFFFFFFFFFFFF):
+        return struct.pack("<Q", alpha_word) + struct.pack("<HHI", color0, color1, 0x00000000)
+
+    left = make_block(0xF800, 0xF800)  # red, both ref colors red -> unambiguous
+    right = make_block(0x07E0, 0x07E0)  # green
+    data = left + right
+    rgba = decode_dxt3(data, width=8, height=4)
+    assert (rgba[:, 0:4, 0] == 255).all() and (rgba[:, 0:4, 1] == 0).all()  # left = red
+    assert (rgba[:, 4:8, 1] == 255).all() and (rgba[:, 4:8, 0] == 0).all()  # right = green
