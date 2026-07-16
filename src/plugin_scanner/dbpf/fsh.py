@@ -12,6 +12,8 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass
 
+import numpy as np
+
 
 class FSHParseError(ValueError):
     pass
@@ -73,3 +75,79 @@ def parse_fsh_header(data: bytes) -> list[FSHEntry]:
         raise FSHParseError(f"malformed or truncated FSH data: {e}") from e
 
     return entries
+
+
+def _unpack_565(v: np.ndarray) -> np.ndarray:
+    """v: (...,) uint32 array of raw RGB565 values -> (..., 3) uint8 RGB."""
+    r5 = (v >> 11) & 0x1F
+    g6 = (v >> 5) & 0x3F
+    b5 = v & 0x1F
+    r8 = (r5 << 3) | (r5 >> 2)
+    g8 = (g6 << 2) | (g6 >> 4)
+    b8 = (b5 << 3) | (b5 >> 2)
+    return np.stack([r8, g8, b8], axis=-1).astype(np.uint8)
+
+
+def decode_dxt1(data: bytes, width: int, height: int) -> np.ndarray:
+    """Decode a DXT1 (BC1) block stream to an (height, width, 4) uint8 RGBA array.
+
+    DXT1 is the public, standard S3TC block-compression format: each 4x4
+    pixel block is 8 bytes -- two RGB565 reference colors followed by 4
+    bytes of 2-bit-per-pixel indices. When color0 > color1 (as raw uint16)
+    the block is 4-color interpolated mode; otherwise it's 3-color mode
+    with index 3 meaning fully transparent.
+    """
+    if width % 4 != 0 or height % 4 != 0:
+        raise FSHParseError(
+            f"DXT1 width/height must be multiples of 4, got {width}x{height}"
+        )
+
+    blocks_x = width // 4
+    blocks_y = height // 4
+    num_blocks = blocks_x * blocks_y
+    needed = num_blocks * 8
+    if len(data) < needed:
+        raise FSHParseError(
+            f"DXT1 pixel data too short: need {needed} bytes for a "
+            f"{width}x{height} image, got {len(data)}"
+        )
+
+    raw = np.frombuffer(data[:needed], dtype=np.uint8).reshape(num_blocks, 8)
+
+    color0 = raw[:, 0].astype(np.uint32) | (raw[:, 1].astype(np.uint32) << 8)
+    color1 = raw[:, 2].astype(np.uint32) | (raw[:, 3].astype(np.uint32) << 8)
+    indices = (
+        raw[:, 4].astype(np.uint32)
+        | (raw[:, 5].astype(np.uint32) << 8)
+        | (raw[:, 6].astype(np.uint32) << 16)
+        | (raw[:, 7].astype(np.uint32) << 24)
+    )
+
+    c0 = _unpack_565(color0).astype(np.int32)  # (num_blocks, 3)
+    c1 = _unpack_565(color1).astype(np.int32)
+    four_color = color0 > color1  # (num_blocks,)
+
+    c2_4c = (2 * c0 + c1) // 3
+    c3_4c = (c0 + 2 * c1) // 3
+    c2_3c = (c0 + c1) // 2
+    c2 = np.where(four_color[:, None], c2_4c, c2_3c)
+    c3 = np.where(four_color[:, None], c3_4c, 0)  # transparent-mode color3 is unused (alpha=0)
+
+    palette = np.stack([c0, c1, c2, c3], axis=1)  # (num_blocks, 4, 3)
+    # Colors 0-2 are always opaque; index 3 is transparent only in 3-color mode.
+    alpha_table = np.full((num_blocks, 4), 255, dtype=np.uint8)
+    alpha_table[~four_color, 3] = 0
+
+    out = np.zeros((height, width, 4), dtype=np.uint8)
+    for by in range(blocks_y):
+        for bx in range(blocks_x):
+            b = by * blocks_x + bx
+            idx_bits = indices[b]
+            for py in range(4):
+                for px in range(4):
+                    pixel_i = py * 4 + px
+                    code = (idx_bits >> (2 * pixel_i)) & 0x3
+                    out[by * 4 + py, bx * 4 + px, 0:3] = palette[b, code]
+                    out[by * 4 + py, bx * 4 + px, 3] = alpha_table[b, code]
+
+    return out
