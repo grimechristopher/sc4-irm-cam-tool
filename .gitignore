@@ -2,3 +2,6 @@ __pycache__/
 *.pyc
 .pytest_cache/
 *.sqlite
+.claude/
+docs/superpowers/
+im-review.html
