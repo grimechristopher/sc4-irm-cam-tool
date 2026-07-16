@@ -54,10 +54,15 @@ def _read_vert(buf: bytes, minor_revision: int) -> tuple[np.ndarray, np.ndarray,
         buf = buf[8:]
 
         if fmt & 0x80000000:
+            # Modern (minor_revision >= 4) bitmask fmt: high bit is the
+            # "extended format" flag; bits 0-1 = nbr coord sets, bits 8-9 =
+            # nbr color sets, bits 14-15 = nbr texture-coord sets.
             coords_n = fmt & 3
             colors_n = (fmt >> 8) & 3
             texs_n = (fmt >> 14) & 3
         else:
+            # Legacy fixed-enum fmt codes (pre-revision-4): each maps to a
+            # fixed (coords, colors, texcoords) set count.
             coords_n, colors_n, texs_n = {
                 1: (1, 1, 0), 2: (1, 0, 1), 3: (1, 0, 2), 10: (1, 1, 1), 11: (1, 1, 2),
             }[fmt]
@@ -148,18 +153,32 @@ def parse_s3d(data: bytes) -> S3DModel:
     if data[:4] != b"3DMD":
         raise S3DParseError(f"expected 3DMD magic, got {data[:4]!r}")
 
-    buf = data[8:]
-    minor_revision, buf = _read_head(buf)
-    positions, uvs, buf = _read_vert(buf, minor_revision)
-    flat_indices, buf = _read_indx(buf)
-    prim_ranges, buf = _read_prim(buf)
-    material_texture_ids = _read_mats(buf, minor_revision)
+    try:
+        buf = data[8:]
+        minor_revision, buf = _read_head(buf)
+        positions, uvs, buf = _read_vert(buf, minor_revision)
+        flat_indices, buf = _read_indx(buf)
+        prim_ranges, buf = _read_prim(buf)
+        material_texture_ids = _read_mats(buf, minor_revision)
 
-    triangles = []
-    for first, length in prim_ranges:
-        block = flat_indices[first : first + length]
-        triangles.append(block.reshape(-1, 3))
-    faces = np.concatenate(triangles, axis=0) if triangles else np.zeros((0, 3), dtype=np.uint16)
+        triangles = []
+        for first, length in prim_ranges:
+            block = flat_indices[first : first + length]
+            triangles.append(block.reshape(-1, 3))
+        faces = np.concatenate(triangles, axis=0) if triangles else np.zeros((0, 3), dtype=np.uint16)
+    except S3DParseError:
+        # Already a clean domain error (e.g. an unexpected chunk magic) --
+        # let it through as-is rather than wrapping it a second time.
+        raise
+    except (struct.error, IndexError, KeyError, ValueError) as e:
+        # Any other failure here means the bytes ran out, or a field held a
+        # value this parser doesn't recognize (e.g. an unknown legacy VERT
+        # format code, or a chunk truncated mid-block causing a numpy
+        # reshape mismatch). This parser runs over untrusted files pulled
+        # from a Plugins folder, so callers should always get a clean
+        # S3DParseError on malformed input rather than a raw stdlib/numpy
+        # exception.
+        raise S3DParseError(f"malformed or truncated S3D data: {e}") from e
 
     return S3DModel(
         minor_revision=minor_revision,
