@@ -16,12 +16,16 @@ from .dbpf.container import IndexEntry, read_index
 
 @dataclass
 class ResourceIndex:
-    _by_tgi: dict[tuple[int, int, int], Path]
+    _by_tgi: dict[tuple[int, int, int], tuple[Path, IndexEntry]]
 
     @staticmethod
     def build(plugins_root: Path) -> "ResourceIndex":
-        by_tgi: dict[tuple[int, int, int], Path] = {}
-        for path in plugins_root.rglob("*"):
+        by_tgi: dict[tuple[int, int, int], tuple[Path, IndexEntry]] = {}
+        # Sorted, matching scanner.py's convention (see _collect there): TGI
+        # collisions across shared model/prop packs are common, so which
+        # path wins must be deterministic rather than whatever order the
+        # filesystem's directory walk happens to return.
+        for path in sorted(plugins_root.rglob("*")):
             if not path.is_file():
                 continue
             try:
@@ -31,19 +35,8 @@ class ResourceIndex:
                 continue
             for entry in entries:
                 key = (entry.type, entry.group, entry.instance)
-                by_tgi.setdefault(key, path)
+                by_tgi.setdefault(key, (path, entry))
         return ResourceIndex(_by_tgi=by_tgi)
 
     def find(self, type_: int, group: int, instance: int) -> tuple[Path, IndexEntry] | None:
-        path = self._by_tgi.get((type_, group, instance))
-        if path is None:
-            return None
-        data = path.read_bytes()
-        entries = read_index(data)
-        entry = next(
-            (e for e in entries if (e.type, e.group, e.instance) == (type_, group, instance)),
-            None,
-        )
-        if entry is None:
-            return None
-        return path, entry
+        return self._by_tgi.get((type_, group, instance))
