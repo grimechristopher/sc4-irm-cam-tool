@@ -127,6 +127,9 @@ def decode_dxt1(data: bytes, width: int, height: int) -> np.ndarray:
     c1 = _unpack_565(color1).astype(np.int32)
     four_color = color0 > color1  # (num_blocks,)
 
+    # Weights per the BC1/S3TC spec: in 4-color mode color2/color3 sit 1/3
+    # and 2/3 of the way from color0 to color1; in 3-color mode color2 is
+    # the plain midpoint and color3 is unused (transparent instead).
     c2_4c = (2 * c0 + c1) // 3
     c3_4c = (c0 + 2 * c1) // 3
     c2_3c = (c0 + c1) // 2
@@ -138,16 +141,21 @@ def decode_dxt1(data: bytes, width: int, height: int) -> np.ndarray:
     alpha_table = np.full((num_blocks, 4), 255, dtype=np.uint8)
     alpha_table[~four_color, 3] = 0
 
-    out = np.zeros((height, width, 4), dtype=np.uint8)
-    for by in range(blocks_y):
-        for bx in range(blocks_x):
-            b = by * blocks_x + bx
-            idx_bits = indices[b]
-            for py in range(4):
-                for px in range(4):
-                    pixel_i = py * 4 + px
-                    code = (idx_bits >> (2 * pixel_i)) & 0x3
-                    out[by * 4 + py, bx * 4 + px, 0:3] = palette[b, code]
-                    out[by * 4 + py, bx * 4 + px, 3] = alpha_table[b, code]
-
+    # Each block's 16 pixel indices are packed 2 bits per pixel, pixel 0 (the
+    # block's top-left texel) in the lowest bits, in raster order.
+    shifts = (2 * np.arange(16)).astype(np.uint32)
+    codes = (indices[:, None] >> shifts) & 0x3  # (num_blocks, 16)
+    block_ids = np.arange(num_blocks)[:, None]
+    rgb = palette[block_ids, codes]  # (num_blocks, 16, 3)
+    alpha = alpha_table[block_ids, codes]  # (num_blocks, 16)
+    blocks = np.concatenate([rgb, alpha[..., None]], axis=-1).astype(np.uint8)
+    out = (
+        blocks.reshape(blocks_y, blocks_x, 4, 4, 4)
+        # (block-row, block-col, pixel-row, pixel-col, channel) -> swap
+        # block-col and pixel-row so reshape below lays out full image
+        # scanlines: each block-row becomes 4 real rows, each spanning all
+        # block-cols left to right.
+        .transpose(0, 2, 1, 3, 4)
+        .reshape(height, width, 4)
+    )
     return out
