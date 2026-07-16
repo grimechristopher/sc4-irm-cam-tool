@@ -53,7 +53,7 @@ def decompress_entry(data: bytes, entry) -> bytes:
     return content
 
 
-def render_lot(index: ResourceIndex, conn: sqlite3.Connection, lot_tgi: str) -> bytes | None:
+def render_lot(index: ResourceIndex, conn: sqlite3.Connection, lot_tgi: str) -> str | None:
     row = conn.execute(
         "SELECT building_file, building_group, building_instance FROM lots WHERE lot_tgi=?", (lot_tgi,)
     ).fetchone()
@@ -68,6 +68,8 @@ def render_lot(index: ResourceIndex, conn: sqlite3.Connection, lot_tgi: str) -> 
     if bmatch is None:
         return None
     props = read_exemplar(bdata, bmatch)
+    if props is None:
+        return None
     key_prop = props.get(RESOURCE_KEY_TYPE_1) or props.get(RESOURCE_KEY_TYPE_0)
     if key_prop is None or len(key_prop.values) != 3:
         return None
