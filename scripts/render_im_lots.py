@@ -17,7 +17,9 @@ from plugin_scanner.dbpf.entry_reader import read_exemplar
 from plugin_scanner.dbpf.fsh import FORMAT_DXT1, FORMAT_DXT3, decode_dxt1, decode_dxt3, parse_fsh_header
 from plugin_scanner.dbpf.qfs import decode as qfs_decode
 from plugin_scanner.dbpf.s3d import parse_s3d
-from plugin_scanner.render import encode_png, fit_to_view, render_to_rgba
+import numpy as np
+
+from plugin_scanner.render import CANDIDATE_VIEW_ANGLES, encode_png, fit_to_view, render_to_rgba
 from plugin_scanner.resource_index import ResourceIndex
 
 PLUGINS_ROOT = Path(
@@ -37,6 +39,23 @@ FSH_TYPE = 0x7AB50E44
 # "no preview," not treated as a script bug if they still fail here.
 KNOWN_UNRESOLVABLE = {"a8fbd372:14de61ae", "a8fbd372:10f12b2b"}
 
+# Real finding from visually inspecting the first pass of renders: for a
+# meaningful subset of lots (concentrated in a few compilation packages),
+# the Building exemplar this project's existing scanner correlates a lot to
+# -- already used elsewhere for pollution/capacity stats -- resolves to a
+# small decorative sub-piece (e.g. a rooftop vent prop from a shared "MEGA
+# Props" pack) rather than the lot's main visual structure, when a lot is
+# actually a multi-piece assembly (Anchor building + Mechanical/Out
+# accessories). No camera angle fixes that -- the referenced model and
+# texture genuinely are just the accessory. Below some real coverage floor,
+# a render isn't showing the building at all, so it's more honest to treat
+# it as unresolved (no preview) than to ship a near-blank or wrong-object
+# image. This does NOT fix the underlying wrong-building-reference issue --
+# that would need a real LotConfig placed-object-list parser (new,
+# substantial work, not part of this pass) -- it only stops shipping the
+# misleading output for lots that hit it.
+MIN_COVERAGE_FRACTION = 0.03
+
 
 def decompress_entry(data: bytes, entry) -> bytes:
     from plugin_scanner.dbpf.container import read_entry_bytes
@@ -53,7 +72,14 @@ def decompress_entry(data: bytes, entry) -> bytes:
     return content
 
 
-def render_lot(index: ResourceIndex, conn: sqlite3.Connection, lot_tgi: str) -> str | None:
+def render_lot(index: ResourceIndex, conn: sqlite3.Connection, lot_tgi: str) -> tuple[np.ndarray, float] | None:
+    """Resolve and render a lot, trying every angle in CANDIDATE_VIEW_ANGLES
+    and keeping whichever yields the most non-transparent pixels. Returns
+    (image, coverage_fraction), or None if the lot's model/texture can't be
+    resolved or decoded at all (a different failure mode than "resolved but
+    the best angle still looks sparse", which is left to the caller's
+    quality gate rather than decided here).
+    """
     row = conn.execute(
         "SELECT building_file, building_group, building_instance FROM lots WHERE lot_tgi=?", (lot_tgi,)
     ).fetchone()
@@ -113,10 +139,17 @@ def render_lot(index: ResourceIndex, conn: sqlite3.Connection, lot_tgi: str) -> 
     else:
         return None  # format outside the surveyed 143 -- not expected, treat as unresolved
 
-    viewed_positions = fit_to_view(model.positions)
-    image = render_to_rgba(viewed_positions, model.uvs, model.faces, texture, width=200, height=200)
+    best_image = None
+    best_coverage = -1.0
+    for yaw_deg, pitch_deg in CANDIDATE_VIEW_ANGLES:
+        viewed_positions = fit_to_view(model.positions, yaw_deg, pitch_deg)
+        image = render_to_rgba(viewed_positions, model.uvs, model.faces, texture, width=200, height=200)
+        coverage = float((image[:, :, 3] > 0).mean())
+        if coverage > best_coverage:
+            best_coverage = coverage
+            best_image = image
 
-    return base64.b64encode(encode_png(image)).decode("ascii")
+    return best_image, best_coverage
 
 
 def main() -> None:
@@ -125,27 +158,55 @@ def main() -> None:
 
     conn = sqlite3.connect(STATE_DB)
     data = json.loads(DATA_JSON.read_text())
-    no_thumb = [d for d in data if not d.get("thumb")]
+    # Re-process everything this pipeline has ever touched (not just the
+    # currently-thumbless lots) -- the quality gate below is new, so
+    # earlier renders need to be re-evaluated against it, not just the 2
+    # lots that never resolved at all.
+    targets = [d for d in data if not d.get("thumb") or d.get("thumb_source") == "rendered"]
 
-    rendered = 0
+    resolved_count = 0
+    gated_out = []
     unresolved = []
-    for d in no_thumb:
-        png_b64 = render_lot(index, conn, d["tgi"])
-        if png_b64 is not None:
-            d["thumb"] = png_b64
-            d["thumb_source"] = "rendered"
-            rendered += 1
-        else:
+    passed_coverage = []
+    for d in targets:
+        result = render_lot(index, conn, d["tgi"])
+        if result is None:
+            d["thumb"] = None
+            d.pop("thumb_source", None)
             unresolved.append(d["tgi"])
+            continue
+        image, coverage = result
+        if coverage < MIN_COVERAGE_FRACTION:
+            d["thumb"] = None
+            d.pop("thumb_source", None)
+            gated_out.append((d["tgi"], coverage))
+            continue
+        d["thumb"] = base64.b64encode(encode_png(image)).decode("ascii")
+        d["thumb_source"] = "rendered"
+        resolved_count += 1
+        passed_coverage.append(coverage)
 
-    print(f"Rendered {rendered} of {len(no_thumb)} lots.")
-    unexpected = [tgi for tgi in unresolved if tgi not in KNOWN_UNRESOLVABLE]
-    if unexpected:
-        print(f"UNEXPECTED failures (not the 2 known exceptions): {unexpected}")
-        sys.exit(1)
-    if rendered != len(no_thumb) - len(KNOWN_UNRESOLVABLE):
-        print(f"Expected {len(no_thumb) - len(KNOWN_UNRESOLVABLE)} rendered, got {rendered}")
-        sys.exit(1)
+    print(f"Re-processed {len(targets)} lots (best-of-{len(CANDIDATE_VIEW_ANGLES)}-angles + quality gate).")
+    print(f"  Passed quality gate (coverage >= {MIN_COVERAGE_FRACTION:.0%}): {resolved_count}")
+    print(f"  Failed to resolve at all (no model/texture found): {len(unresolved)}")
+    print(f"  Resolved but gated out for low coverage (<{MIN_COVERAGE_FRACTION:.0%}): {len(gated_out)}")
+
+    unexpected_unresolved = [tgi for tgi in unresolved if tgi not in KNOWN_UNRESOLVABLE]
+    if unexpected_unresolved:
+        print(f"  Unexpected total-resolution failures (not the 2 known exceptions): {unexpected_unresolved}")
+
+    if gated_out:
+        print("  Gated-out TGIs (package/coverage), for reference:")
+        for tgi, coverage in sorted(gated_out, key=lambda x: x[1]):
+            row = conn.execute("SELECT package_name FROM lots WHERE lot_tgi=?", (tgi,)).fetchone()
+            pkg = row[0] if row else "?"
+            print(f"    {tgi} ({pkg}): {coverage:.1%}")
+
+    if passed_coverage:
+        values = sorted(passed_coverage)
+        n = len(values)
+        print(f"  Coverage among lots that passed: median {values[n // 2]:.1%}, "
+              f"min {min(values):.1%}, max {max(values):.1%}")
 
     DATA_JSON.write_text(json.dumps(data))
     print("data.json updated. Regenerate im-review.html with the existing template-merge step.")

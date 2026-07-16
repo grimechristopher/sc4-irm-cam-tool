@@ -106,18 +106,36 @@ def render_to_rgba(
     return image
 
 
-def fit_to_view(positions: np.ndarray) -> np.ndarray:
+# Real SC4 building models are frequently a partial shell -- authors only
+# model the 2-3 faces visible from the game's own fixed camera convention
+# and texture the rest as transparent cutouts (confirmed by inspecting real
+# S3D/FSH content: many models are just a roof + two walls, with the
+# unmodeled faces genuinely absent, not a bug). A single fixed camera angle
+# can end up looking at a model's unmodeled/cutout side, rendering as
+# near-blank. These are the candidate angles tried per lot -- the one
+# yielding the most non-transparent pixels is kept. (35, 25) is the
+# original default and stays first so an unambiguous single-candidate call
+# reproduces prior behavior exactly.
+CANDIDATE_VIEW_ANGLES = [
+    (35.0, 25.0), (-35.0, 25.0), (145.0, 25.0), (-145.0, 25.0),
+    (35.0, 10.0), (-35.0, 10.0), (145.0, 10.0), (-145.0, 10.0),
+]
+
+
+def fit_to_view(positions: np.ndarray, yaw_deg: float = 35.0, pitch_deg: float = 25.0) -> np.ndarray:
     """Center a model on its own bounding box, rotate to a fixed elevated
-    three-quarter angle (yaw 35 deg, pitch 25 deg -- chosen to show
+    three-quarter angle (default yaw 35 deg, pitch 25 deg -- chosen to show
     roofline + two walls + texture, the cues this feature needs), then
     scale uniformly so the model fills the [-1, 1] view volume with a
-    small margin.
+    small margin. `yaw_deg`/`pitch_deg` are overridable so a caller can
+    search `CANDIDATE_VIEW_ANGLES` for whichever angle actually shows a
+    given model's modeled (non-cutout) faces.
     """
     center = (positions.min(axis=0) + positions.max(axis=0)) / 2.0
     centered = positions - center
 
-    yaw = np.radians(35.0)
-    pitch = np.radians(25.0)
+    yaw = np.radians(yaw_deg)
+    pitch = np.radians(pitch_deg)
 
     cos_y, sin_y = np.cos(yaw), np.sin(yaw)
     rot_yaw = np.array(
