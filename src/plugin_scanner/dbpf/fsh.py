@@ -169,12 +169,17 @@ def decode_dxt3(data: bytes, width: int, height: int) -> np.ndarray:
     punch-through-alpha variant, since alpha is already handled separately.
     """
     if width % 4 != 0 or height % 4 != 0:
-        raise FSHParseError(f"DXT3 dimensions must be a multiple of 4, got {width}x{height}")
+        raise FSHParseError(
+            f"DXT3 width/height must be multiples of 4, got {width}x{height}"
+        )
     blocks_x = width // 4
     blocks_y = height // 4
     num_blocks = blocks_x * blocks_y
     if len(data) < num_blocks * 16:
-        raise FSHParseError(f"DXT3 data too short: need {num_blocks * 16} bytes, got {len(data)}")
+        raise FSHParseError(
+            f"DXT3 pixel data too short: need {num_blocks * 16} bytes for a "
+            f"{width}x{height} image, got {len(data)}"
+        )
 
     raw = np.frombuffer(data[: num_blocks * 16], dtype=np.uint8).reshape(num_blocks, 16)
     alpha_bytes = raw[:, 0:8]  # 8 bytes = 16 nibbles per block, one per pixel

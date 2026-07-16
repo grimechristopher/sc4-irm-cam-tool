@@ -145,8 +145,6 @@ def test_decode_dxt3_varying_alpha_per_pixel():
 
 
 def test_decode_dxt3_real_fixture_shape():
-    from plugin_scanner.dbpf.fsh import parse_fsh_header
-
     entries = parse_fsh_header(DXT3_FIXTURE.read_bytes())
     entry = entries[0]
     rgba = decode_dxt3(entry.pixel_data, entry.width, entry.height)
