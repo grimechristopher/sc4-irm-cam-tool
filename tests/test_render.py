@@ -1,6 +1,6 @@
 import numpy as np
 
-from plugin_scanner.render import fit_to_view, render_to_rgba, write_png
+from plugin_scanner.render import downsample_rgba, fit_to_view, render_to_rgba, write_png
 
 
 def test_fit_to_view_centers_and_scales_a_cube():
@@ -118,6 +118,34 @@ def test_render_z_buffer_nearer_triangle_wins():
     center = image[4, 4]
     assert center[0] > 200  # red (near quad) wins the depth test
     assert center[2] < 50  # not blue (the far quad, listed first in faces)
+
+
+def test_downsample_rgba_averages_a_solid_block():
+    # A 4x4 solid-red opaque image downsampled by factor 2 -> 2x2, every
+    # pixel should still be solid red, fully opaque (a uniform block's
+    # average is itself, regardless of alpha-weighting).
+    image = np.zeros((4, 4, 4), dtype=np.uint8)
+    image[:, :, 0] = 255
+    image[:, :, 3] = 255
+    out = downsample_rgba(image, factor=2)
+    assert out.shape == (2, 2, 4)
+    assert (out[:, :, 0] == 255).all()
+    assert (out[:, :, 3] == 255).all()
+
+
+def test_downsample_rgba_alpha_weights_edge_pixels_no_dark_fringe():
+    # A 2x2 block where only ONE of the 4 source pixels is opaque red; the
+    # other 3 are fully transparent (default zero, i.e. transparent BLACK).
+    # A naive unweighted average would drag red toward black (a dark
+    # fringe); alpha-weighted averaging should keep the surviving color
+    # red, just with reduced alpha reflecting partial coverage.
+    image = np.zeros((2, 2, 4), dtype=np.uint8)
+    image[0, 0] = [255, 0, 0, 255]
+    out = downsample_rgba(image, factor=2)
+    assert out.shape == (1, 1, 4)
+    assert out[0, 0, 0] == 255  # red channel undiluted by the transparent black neighbors
+    assert out[0, 0, 1] == 0
+    assert 60 < out[0, 0, 3] < 70  # ~255/4 coverage, not fully opaque nor fully transparent
 
 
 def test_write_png_produces_valid_png_signature(tmp_path):

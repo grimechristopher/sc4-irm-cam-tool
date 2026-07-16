@@ -155,6 +155,37 @@ def fit_to_view(positions: np.ndarray, yaw_deg: float = 35.0, pitch_deg: float =
     return rotated * scale
 
 
+def downsample_rgba(image: np.ndarray, factor: int) -> np.ndarray:
+    """Box-downsample an (H*factor, W*factor, 4) RGBA image to (H, W, 4) --
+    cheap anti-aliasing for render_to_rgba's hard, un-antialiased edges
+    (render at `factor`x the final size, then call this). Averages in
+    premultiplied-alpha space so a block mixing an opaque pixel with fully
+    transparent neighbors keeps the opaque pixel's true color (just at
+    reduced alpha) instead of a naive average dragging it toward black.
+    """
+    height = image.shape[0] // factor
+    width = image.shape[1] // factor
+    blocks = image.reshape(height, factor, width, factor, 4).astype(np.float32)
+
+    # weighted_rgb = rgb * alpha (an alpha-weighted color, NOT divided by
+    # 255 here -- that division belongs in the final average below, once
+    # per output pixel, not once per source pixel, or the weighting
+    # cancels itself out and produces a plain unweighted average instead.
+    alpha = blocks[..., 3]
+    weighted_rgb = blocks[..., :3] * alpha[..., None]
+
+    alpha_sum = alpha.sum(axis=(1, 3))
+    rgb_sum = weighted_rgb.sum(axis=(1, 3))
+
+    safe_alpha_sum = np.where(alpha_sum == 0, 1.0, alpha_sum)
+    rgb = rgb_sum / safe_alpha_sum[..., None]
+
+    out = np.zeros((height, width, 4), dtype=np.uint8)
+    out[..., :3] = np.clip(rgb, 0, 255).astype(np.uint8)
+    out[..., 3] = np.clip(alpha_sum / (factor * factor), 0, 255).astype(np.uint8)
+    return out
+
+
 def encode_png(image: np.ndarray) -> bytes:
     """Minimal PNG encoder (stdlib zlib only, no Pillow dependency) --
     8-bit RGBA, no interlacing, one zlib-compressed IDAT.

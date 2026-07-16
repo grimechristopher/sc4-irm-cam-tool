@@ -10,6 +10,8 @@ import sqlite3
 import sys
 from pathlib import Path
 
+import numpy as np
+
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from plugin_scanner.dbpf.container import read_index
@@ -17,10 +19,15 @@ from plugin_scanner.dbpf.entry_reader import read_exemplar
 from plugin_scanner.dbpf.fsh import FORMAT_DXT1, FORMAT_DXT3, decode_dxt1, decode_dxt3, parse_fsh_header
 from plugin_scanner.dbpf.qfs import decode as qfs_decode
 from plugin_scanner.dbpf.s3d import parse_s3d
-import numpy as np
-
-from plugin_scanner.render import CANDIDATE_VIEW_ANGLES, encode_png, fit_to_view, render_to_rgba
+from plugin_scanner.render import CANDIDATE_VIEW_ANGLES, downsample_rgba, encode_png, fit_to_view, render_to_rgba
 from plugin_scanner.resource_index import ResourceIndex
+
+# Render at this many times the final 200x200 output, then box-downsample
+# with alpha weighting -- render_to_rgba has zero anti-aliasing on its own
+# (hard, nearest-neighbor edges), which on real ~6-8-triangle building
+# models read as a blurry, hard-to-parse blob rather than a clean shape.
+SUPERSAMPLE_FACTOR = 4
+RENDER_SIZE = 200 * SUPERSAMPLE_FACTOR
 
 PLUGINS_ROOT = Path(
     "/home/chris/.local/share/Steam/steamapps/compatdata/24780/pfx/drive_c/users/steamuser/Documents/SimCity 4/Plugins"
@@ -143,13 +150,15 @@ def render_lot(index: ResourceIndex, conn: sqlite3.Connection, lot_tgi: str) -> 
     best_coverage = -1.0
     for yaw_deg, pitch_deg in CANDIDATE_VIEW_ANGLES:
         viewed_positions = fit_to_view(model.positions, yaw_deg, pitch_deg)
-        image = render_to_rgba(viewed_positions, model.uvs, model.faces, texture, width=200, height=200)
+        image = render_to_rgba(
+            viewed_positions, model.uvs, model.faces, texture, width=RENDER_SIZE, height=RENDER_SIZE
+        )
         coverage = float((image[:, :, 3] > 0).mean())
         if coverage > best_coverage:
             best_coverage = coverage
             best_image = image
 
-    return best_image, best_coverage
+    return downsample_rgba(best_image, SUPERSAMPLE_FACTOR), best_coverage
 
 
 def main() -> None:
