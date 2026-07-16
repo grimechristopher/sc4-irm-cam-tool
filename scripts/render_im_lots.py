@@ -4,6 +4,7 @@ thumbnail, and merge them into the review tool's data.json. One-off data
 generation script, not part of the tested plugin_scanner package -- see
 docs/superpowers/plans/2026-07-15-im-lot-renderer.md.
 """
+import base64
 import json
 import sqlite3
 import sys
@@ -16,7 +17,7 @@ from plugin_scanner.dbpf.entry_reader import read_exemplar
 from plugin_scanner.dbpf.fsh import FORMAT_DXT1, FORMAT_DXT3, decode_dxt1, decode_dxt3, parse_fsh_header
 from plugin_scanner.dbpf.qfs import decode as qfs_decode
 from plugin_scanner.dbpf.s3d import parse_s3d
-from plugin_scanner.render import fit_to_view, render_to_rgba, write_png
+from plugin_scanner.render import encode_png, fit_to_view, render_to_rgba
 from plugin_scanner.resource_index import ResourceIndex
 
 PLUGINS_ROOT = Path(
@@ -113,13 +114,7 @@ def render_lot(index: ResourceIndex, conn: sqlite3.Connection, lot_tgi: str) -> 
     viewed_positions = fit_to_view(model.positions)
     image = render_to_rgba(viewed_positions, model.uvs, model.faces, texture, width=200, height=200)
 
-    import base64
-    import tempfile
-
-    with tempfile.NamedTemporaryFile(suffix=".png") as tmp:
-        write_png(image, Path(tmp.name))
-        png_bytes = Path(tmp.name).read_bytes()
-    return base64.b64encode(png_bytes).decode("ascii")
+    return base64.b64encode(encode_png(image)).decode("ascii")
 
 
 def main() -> None:

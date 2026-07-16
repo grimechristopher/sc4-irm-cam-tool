@@ -137,7 +137,7 @@ def fit_to_view(positions: np.ndarray) -> np.ndarray:
     return rotated * scale
 
 
-def write_png(image: np.ndarray, path: Path) -> None:
+def encode_png(image: np.ndarray) -> bytes:
     """Minimal PNG encoder (stdlib zlib only, no Pillow dependency) --
     8-bit RGBA, no interlacing, one zlib-compressed IDAT.
     """
@@ -157,4 +157,8 @@ def write_png(image: np.ndarray, path: Path) -> None:
     idat = chunk(b"IDAT", zlib.compress(bytes(raw), 9))
     iend = chunk(b"IEND", b"")
 
-    path.write_bytes(signature + ihdr + idat + iend)
+    return signature + ihdr + idat + iend
+
+
+def write_png(image: np.ndarray, path: Path) -> None:
+    path.write_bytes(encode_png(image))
