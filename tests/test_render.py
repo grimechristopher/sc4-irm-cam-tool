@@ -16,13 +16,50 @@ def test_fit_to_view_centers_and_scales_a_cube():
     assert np.all(viewed >= -1.0001)
     assert np.all(viewed <= 1.0001)
     # Some point must actually reach close to the view volume's edge --
-    # otherwise the model isn't using the available space (fit is too
-    # conservative). Threshold is 0.85, not the 0.9 fill target itself:
-    # fit_to_view's matrices are float32, and float32(0.9) rounds to
-    # ~0.89999998 -- strictly *less* than the Python double 0.9 -- so an
-    # assertion pinned to the exact fill target is flaky by construction,
-    # not a signal of a real bug.
+    # otherwise the fit is too conservative. 0.85, not 0.9: float32(0.9)
+    # rounds to ~0.89999998, just under the Python double 0.9, so pinning
+    # the assertion to the exact fill target is flaky, not meaningful.
     assert np.abs(viewed).max() > 0.85
+
+
+def test_fit_to_view_centers_an_off_origin_bounding_box():
+    # An asymmetric box whose bounding-box midpoint is (6, 3, 4) -- nowhere
+    # near the origin. The scale-to-fit step alone can't hide a missing
+    # centering step here (unlike a box already symmetric about the
+    # origin, which passes the containment/fill checks above regardless of
+    # whether centering ran).
+    positions = np.array(
+        [[x, y, z] for x in (2, 10) for y in (2, 4) for z in (2, 6)],
+        dtype=np.float32,
+    )
+    viewed = fit_to_view(positions)
+
+    # Undo the fixed rotation (transpose = inverse, since it's orthonormal)
+    # to recover the centered-then-scaled-but-unrotated box. Its bounding
+    # box can only be symmetric about the origin if the pre-rotation
+    # centering step actually subtracted the bounding-box midpoint.
+    yaw, pitch = np.radians(35.0), np.radians(25.0)
+    cos_y, sin_y = np.cos(yaw), np.sin(yaw)
+    rot_yaw = np.array(
+        [[cos_y, 0, sin_y], [0, 1, 0], [-sin_y, 0, cos_y]], dtype=np.float32
+    )
+    cos_p, sin_p = np.cos(pitch), np.sin(pitch)
+    rot_pitch = np.array(
+        [[1, 0, 0], [0, cos_p, -sin_p], [0, sin_p, cos_p]], dtype=np.float32
+    )
+    unrotated = viewed @ rot_pitch @ rot_yaw
+
+    assert np.allclose(unrotated.min(axis=0), -unrotated.max(axis=0), atol=1e-4)
+
+
+def test_fit_to_view_degenerate_single_point_has_no_nan():
+    # A zero-extent input (every vertex coincides) would divide by zero
+    # under the naive scale = 0.9 / extent -- confirm the guard kicks in
+    # and returns all zeros instead of NaN/inf.
+    positions = np.array([[5.0, 5.0, 5.0]] * 3, dtype=np.float32)
+    viewed = fit_to_view(positions)
+    assert not np.any(np.isnan(viewed))
+    assert np.all(viewed == 0)
 
 
 def test_render_flat_quad_facing_camera():
